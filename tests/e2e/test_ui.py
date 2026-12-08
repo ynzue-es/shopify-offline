@@ -158,3 +158,23 @@ def test_french_browser_gets_french(site):
         playwright.expect(page.locator("#count")).to_have_text("3 commandes")
         playwright.expect(page.locator("#status-text")).to_have_text("À jour jamais · 3 commandes")
         browser.close()
+
+
+def test_pagination(site, page):
+    expect = playwright.expect
+    site.store.save(
+        [order([line("Tube")], id=f"p{n}", name=f"#{n}", updatedAt="2026-12-04T10:00:00Z") for n in range(2000, 2060)]
+    )
+    page.goto(site)
+    expect(page.locator("#count")).to_have_text("63 orders")
+    expect(page.locator("#pager-text")).to_have_text("1–50 of 63")  # noqa: RUF001 - the en dash the page shows
+    expect(page.locator("#prev")).to_be_disabled()
+    expect(page.locator("#rows tr")).to_have_count(50)
+    page.click("#next")
+    expect(page.locator("#pager-text")).to_have_text("51–63 of 63")  # noqa: RUF001 - the en dash the page shows
+    expect(page.locator("#rows tr")).to_have_count(13)
+    expect(page.locator("#rows tr").last).to_contain_text("#1001")
+    expect(page.locator("#next")).to_be_disabled()
+    page.fill("#q", "porto")  # a new search starts again at page 1
+    expect(page.locator("#count")).to_have_text("1 order")
+    expect(page.locator("#pager")).to_be_hidden()

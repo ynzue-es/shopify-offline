@@ -99,7 +99,7 @@ your choice. The rest is optional, in `.env`:
 
 - Read-only on purpose: fulfilling, editing or refunding stays in Shopify.
 - Only a small thumbnail per product is stored, not the full-size pictures.
-- Up to 100 line items and 20 metafields per order are copied.
+- Up to 100 line items and 20 metafields per order are copied. The list shows 50 orders per page.
 
 ## Development
 

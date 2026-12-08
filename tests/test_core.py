@@ -332,3 +332,26 @@ def test_schema():
 def test_build_query_joins_groups_with_a_space():
     q = core.build_query(["prices", "notes"])
     assert "displayFulfillmentStatus totalPriceSet { shopMoney { amount currencyCode } } note tags\n" in q
+
+
+@pytest.mark.parametrize(
+    ("raw", "total", "page"),
+    [
+        ("1", 120, 1),
+        ("2", 120, 2),
+        ("3", 120, 3),
+        ("4", 120, 3),
+        ("0", 120, 1),
+        ("-2", 120, 1),
+        ("x", 120, 1),
+        (None, 120, 1),
+        ("2", 100, 2),
+        ("3", 100, 2),
+        ("1", 0, 1),
+        ("5", 0, 1),
+        ("2", 51, 2),
+        ("2", 50, 1),
+    ],
+)
+def test_page_number(raw, total, page):
+    assert core.page_number(raw, total, 50) == page

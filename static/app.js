@@ -10,7 +10,8 @@ const STRINGS = {
   en: {
     search: "Search anything: order #, customer, product, SKU, city, property…  (-word excludes)",
     sync: "Sync", settings: "Settings", select: "Select an order.", none: "No order matches.",
-    orders: (n) => `${n} order${n === 1 ? "" : "s"}`, showing: (n) => ` (showing ${n})`,
+    orders: (n) => `${n} order${n === 1 ? "" : "s"}`, range: (a, b, n) => `${a}–${b} of ${n}`,
+    prev: "Previous", next: "Next",
     items: (n) => `${n} item${n === 1 ? "" : "s"}`,
     synced: (a, n) => `Synced ${a} · ${n} orders`, syncing: (p) => `Syncing… ${p}`,
     offline: (a, n) => `Offline · copy from ${a} · ${n} orders`, stopped: "Local server stopped",
@@ -31,7 +32,8 @@ const STRINGS = {
   fr: {
     search: "Tout chercher : n° de commande, client, produit, SKU, ville, propriété…  (-mot pour exclure)",
     sync: "Synchroniser", settings: "Réglages", select: "Choisis une commande.", none: "Aucune commande ne correspond.",
-    orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, showing: (n) => ` (${n} affichées)`,
+    orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, range: (a, b, n) => `${a}–${b} sur ${n}`,
+    prev: "Précédent", next: "Suivant",
     items: (n) => `${n} article${n > 1 ? "s" : ""}`,
     synced: (a, n) => `À jour ${a} · ${n} commandes`, syncing: (p) => `Synchronisation… ${p}`,
     offline: (a, n) => `Hors ligne · copie ${a} · ${n} commandes`, stopped: "Serveur local arrêté",
@@ -63,6 +65,7 @@ const t = (key, ...args) => {
 };
 
 let orders = [];
+let page = 1;
 let selected = null;
 let timer;
 let wasRunning = false;
@@ -133,11 +136,25 @@ function renderDetail(o) {
       .map((m) => `<div>${esc(m.key)}</div><div class="meta">${linkify(m.value)}</div>`).join("")}</div>` : ""}`;
 }
 
-async function search() {
+function renderPager(r) {
+  const first = r.total ? (r.page - 1) * r.per_page + 1 : 0;
+  const last = Math.min(r.page * r.per_page, r.total);
+  const pages = Math.max(1, Math.ceil(r.total / r.per_page));
+  $("#pager").hidden = pages === 1;
+  $("#pager-text").textContent = t("range", first, last, r.total);
+  $("#prev").textContent = `‹ ${t("prev")}`;
+  $("#next").textContent = `${t("next")} ›`;
+  $("#prev").disabled = r.page <= 1;
+  $("#next").disabled = r.page >= pages;
+}
+
+async function search(newPage = 1) {
   const q = $("#q").value;
-  const r = await fetch(`/api/orders?q=${encodeURIComponent(q)}`).then((res) => res.json());
+  const r = await fetch(`/api/orders?q=${encodeURIComponent(q)}&page=${newPage}`).then((res) => res.json());
   orders = r.orders;
-  $("#count").textContent = t("orders", r.total) + (r.total > orders.length ? t("showing", orders.length) : "");
+  page = r.page;
+  $("#count").textContent = t("orders", r.total);
+  renderPager(r);
   renderList();
   const typed = q.replace(/\D/g, "");
   if (orders.length === 1 || (orders[0] && /^\s*#?\d+\s*$/.test(q) && String(orders[0].number) === typed)) renderDetail(orders[0]);
@@ -170,7 +187,7 @@ async function refreshStatus() {
     $("#status-text").textContent = text;
     $("#status-text").title = failed ? s.last_error : "";
     $("#sync").disabled = s.running;
-    if (wasRunning && !s.running) search(); // a sync just finished: refresh the list
+    if (wasRunning && !s.running) search(page); // a sync just finished: refresh the list
     wasRunning = s.running;
   } catch {
     $("#status").className = "offline";
@@ -222,15 +239,20 @@ $("#settings-form").addEventListener("submit", async (e) => {
   lang = settings.lang || lang;
   $("#settings").close();
   applyLanguage();
-  search();
+  search(page);
   refreshStatus();
 });
 
 // ---------------------------------------------------------------- events
 $("#q").addEventListener("input", () => {
   clearTimeout(timer);
-  timer = setTimeout(search, 120);
+  timer = setTimeout(() => search(1), 120);
 });
+const turn = (delta) => {
+  search(page + delta).then(() => $("#list").scrollIntoView({ block: "start" }));
+};
+$("#prev").addEventListener("click", () => turn(-1));
+$("#next").addEventListener("click", () => turn(1));
 $("#rows").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-i]");
   if (tr) renderDetail(orders[tr.dataset.i]);

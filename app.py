@@ -33,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
 API_VERSION = "2026-10"
 PAGE_SIZE = 25  # orders per GraphQL page, kept low so a page stays under the query cost limit
-RESULTS = 200  # orders returned per search; the total count is sent separately
+PER_PAGE = 50  # orders per page of the list, like the Shopify admin
 RETRY_SECONDS = 60  # after a failed sync (no network), try again sooner
 # Bump when the query reads new fields: the next sync then re-reads every order
 # instead of only those changed since the last pass (2: line item images,
@@ -51,27 +51,39 @@ IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif
 # Local database
 # --------------------------------------------------------------------------
 class Store:
-    """The copy of the orders and the sync state. One connection shared by the
-    server threads and the sync thread; writes happen under a lock."""
+    """The copy of the orders and the sync state. One SQLite connection is shared
+    by the server threads and the sync thread, so EVERY statement, reads
+    included, runs under one lock: a read slipping into another thread's open
+    transaction returned settings from before a save (seen in the tests)."""
 
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.lock = threading.Lock()
-        self.db.execute(
+        self._write(
             "create table if not exists orders (id text primary key, number integer, updated text, "
             "raw text, search text)"
         )
-        self.db.execute("create table if not exists state (key text primary key, value text)")
-        self.db.execute("create table if not exists images (url text primary key, type text, data blob)")
+        self._write("create table if not exists state (key text primary key, value text)")
+        self._write("create table if not exists images (url text primary key, type text, data blob)")
+
+    def _read(self, sql, args=()):
+        with self.lock:
+            return self.db.execute(sql, args).fetchall()
+
+    def _write(self, sql, rows=None):
+        with self.lock:
+            if rows is None:
+                self.db.execute(sql)
+            else:
+                self.db.executemany(sql, rows)
+            self.db.commit()
 
     def get(self, key):
-        r = self.db.execute("select value from state where key=?", (key,)).fetchone()
-        return r[0] if r else None
+        r = self._read("select value from state where key=?", (key,))
+        return r[0][0] if r else None
 
     def set(self, **kw):
-        with self.lock:
-            self.db.executemany("insert or replace into state values (?,?)", [(k, str(v)) for k, v in kw.items()])
-            self.db.commit()
+        self._write("insert or replace into state values (?,?)", [(k, str(v)) for k, v in kw.items()])
 
     def save(self, orders):
         rows = []
@@ -80,23 +92,20 @@ class Store:
             rows.append(
                 (o["id"], v["number"], o["updatedAt"], json.dumps(o, ensure_ascii=False), core.search_text(o, v))
             )
-        with self.lock:
-            self.db.executemany("insert or replace into orders values (?,?,?,?,?)", rows)
-            self.db.commit()
+        self._write("insert or replace into orders values (?,?,?,?,?)", rows)
 
     def missing_images(self):
         """Thumbnails of every stored order that are not downloaded yet."""
-        have = {r[0] for r in self.db.execute("select url from images")}
-        urls = (u for (raw,) in self.db.execute("select raw from orders") for u in core.image_urls(json.loads(raw)))
+        have = {r[0] for r in self._read("select url from images")}
+        urls = (u for (raw,) in self._read("select raw from orders") for u in core.image_urls(json.loads(raw)))
         return [u for u in dict.fromkeys(urls) if u not in have]
 
     def save_image(self, url, content_type, data):
-        with self.lock:
-            self.db.execute("insert or replace into images values (?,?,?)", (url, content_type, data))
-            self.db.commit()
+        self._write("insert or replace into images values (?,?,?)", [(url, content_type, data)])
 
     def image(self, url):
-        return self.db.execute("select type, data from images where url=?", (url,)).fetchone()
+        r = self._read("select type, data from images where url=?", (url,))
+        return r[0] if r else None
 
     def settings(self):
         """Ticked field groups and interface language, as saved from the settings panel."""
@@ -107,20 +116,20 @@ class Store:
         self.set(fields=json.dumps(core.clean_fields(fields)), lang=lang if lang in LANGS else "")
 
     def count(self):
-        return self.db.execute("select count(*) from orders").fetchone()[0]
+        return self._read("select count(*) from orders")[0][0]
 
-    def search(self, q, limit=RESULTS):
+    def search(self, q, limit=PER_PAGE, offset=0):
         """Every typed term must appear somewhere in the order; "-term" excludes.
         An exact order number comes first, then the most recent orders."""
         keep, drop = core.query_terms(q)
         clauses = ["search like ? escape '\\'"] * len(keep) + ["search not like ? escape '\\'"] * len(drop)
         where = (" where " + " and ".join(clauses)) if clauses else ""
         args = [core.like(t) for t in keep + drop]
-        rows = self.db.execute(
-            f"select raw from orders{where} order by (number = ?) desc, number desc limit ?",  # noqa: S608 - only "?" placeholders
-            [*args, core.exact_number(keep), limit],
-        ).fetchall()
-        total = self.db.execute(f"select count(*) from orders{where}", args).fetchone()[0]  # noqa: S608
+        rows = self._read(
+            f"select raw from orders{where} order by (number = ?) desc, number desc limit ? offset ?",  # noqa: S608 - only "?" placeholders
+            [*args, core.exact_number(keep), limit, offset],
+        )
+        total = self._read(f"select count(*) from orders{where}", args)[0][0]  # noqa: S608
         return [core.view(json.loads(r[0])) for r in rows], total
 
 
@@ -291,8 +300,12 @@ def handler(store, sync):
                     | {"available": [{"key": k, "scope": v.get("scope")} for k, v in core.FIELDS.items()]}
                 )
             if u.path == "/api/orders":
-                orders, total = store.search(parse_qs(u.query).get("q", [""])[0])
-                return self.send({"orders": orders, "total": total})
+                qs = parse_qs(u.query)
+                q = qs.get("q", [""])[0]
+                total = store.search(q, limit=0)[1]
+                page = core.page_number(qs.get("page", ["1"])[0], total, PER_PAGE)
+                orders, total = store.search(q, PER_PAGE, (page - 1) * PER_PAGE)
+                return self.send({"orders": orders, "total": total, "page": page, "per_page": PER_PAGE})
             if u.path == "/api/image":
                 found = store.image(parse_qs(u.query).get("u", [""])[0])
                 if found:

@@ -218,3 +218,14 @@ def check_config(env):
     if not env.get("SHOPIFY_ACCESS_TOKEN") and not (env.get("SHOPIFY_CLIENT_ID") and env.get("SHOPIFY_CLIENT_SECRET")):
         problems.append("set SHOPIFY_ACCESS_TOKEN, or SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET")
     return problems
+
+
+def page_number(raw, total, per_page):
+    """Page asked in the URL -> a valid page (1 = most recent), so a stale or
+    typed-in number never shows an empty list."""
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        n = 1
+    last = max(1, -(-total // per_page))
+    return min(max(n, 1), last)

@@ -48,6 +48,25 @@ def test_store_search(store):
     assert len(store.search("brake", limit=2)[0]) == 2
 
 
+def test_store_search_pages(store):
+    store.save([make(n) for n in range(1001, 1008)])
+    names = lambda offset: [o["name"] for o in store.search("", 3, offset)[0]]  # noqa: E731
+    assert names(0) == ["#1007", "#1006", "#1005"]
+    assert names(3) == ["#1004", "#1003", "#1002"]
+    assert names(6) == ["#1001"]
+    assert store.search("", 3, 6)[1] == 7
+
+
+def test_server_pages_the_list(server, store):
+    url, _ = server
+    store.save([make(n) for n in range(2000, 2000 + app.PER_PAGE + 5)])  # 2 + 55 orders
+    d = json.loads(get(url + "/api/orders?page=2")[2])
+    assert (d["page"], d["per_page"], d["total"], len(d["orders"])) == (2, app.PER_PAGE, 57, 7)
+    assert d["orders"][-1]["name"] == "#1001"
+    assert json.loads(get(url + "/api/orders?page=9")[2])["page"] == 2
+    assert json.loads(get(url + "/api/orders")[2])["orders"][0]["name"] == "#2054"
+
+
 def test_store_save_replaces(store):
     store.save([make(1001)])
     store.save([make(1001, note="edited")])

@@ -65,3 +65,5 @@ dialog .check { display: flex; gap: 10px; align-items: flex-start; padding: 7px 
 dialog .check input { margin-top: 2px; }
 dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 dialog button[type=submit] { background: #1a1a1a; border-color: #1a1a1a; }
+.pager { display: flex; justify-content: center; align-items: center; gap: 14px; padding: 12px; color: var(--muted); }
+.pager[hidden] { display: none; }
