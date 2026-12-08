@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +35,14 @@ API_VERSION = "2026-10"
 PAGE_SIZE = 25  # orders per GraphQL page, kept low so a page stays under the query cost limit
 RESULTS = 200  # orders returned per search; the total count is sent separately
 RETRY_SECONDS = 60  # after a failed sync (no network), try again sooner
+# Bump when the query reads new fields: the next sync then re-reads every order
+# instead of only those changed since the last pass (2: line item images).
+SCHEMA = "2"
+# Thumbnails are stored IN the database, so they show offline too. Shopify's
+# CDN resizes them: 160 px is enough to recognise a product, about 8 KB each.
+THUMBNAIL = 160
+DOWNLOADS = 8  # thumbnails downloaded in parallel
+IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
 
 ORDERS = """query($q: String!, $c: String) { orders(first: PAGE_SIZE, after: $c, query: $q, sortKey: UPDATED_AT) {
   pageInfo { hasNextPage endCursor }
@@ -46,8 +55,11 @@ ORDERS = """query($q: String!, $c: String) { orders(first: PAGE_SIZE, after: $c,
     fulfillments { trackingInfo { number company url } }
     metafields(first: 20) { nodes { namespace key value } }
     lineItems(first: 100) { nodes { title variantTitle sku quantity currentQuantity
+      image { url(transform: { maxWidth: THUMBNAIL, maxHeight: THUMBNAIL }) }
       customAttributes { key value }
-      lineItemGroup { id title customAttributes { key value } } } } } } }""".replace("PAGE_SIZE", str(PAGE_SIZE))
+      lineItemGroup { id title customAttributes { key value } } } } } } }""".replace(
+    "PAGE_SIZE", str(PAGE_SIZE)
+).replace("THUMBNAIL", str(THUMBNAIL))
 
 
 # --------------------------------------------------------------------------
@@ -65,6 +77,7 @@ class Store:
             "raw text, search text)"
         )
         self.db.execute("create table if not exists state (key text primary key, value text)")
+        self.db.execute("create table if not exists images (url text primary key, type text, data blob)")
 
     def get(self, key):
         r = self.db.execute("select value from state where key=?", (key,)).fetchone()
@@ -85,6 +98,20 @@ class Store:
         with self.lock:
             self.db.executemany("insert or replace into orders values (?,?,?,?,?)", rows)
             self.db.commit()
+
+    def missing_images(self):
+        """Thumbnails of every stored order that are not downloaded yet."""
+        have = {r[0] for r in self.db.execute("select url from images")}
+        urls = (u for (raw,) in self.db.execute("select raw from orders") for u in core.image_urls(json.loads(raw)))
+        return [u for u in dict.fromkeys(urls) if u not in have]
+
+    def save_image(self, url, content_type, data):
+        with self.lock:
+            self.db.execute("insert or replace into images values (?,?,?)", (url, content_type, data))
+            self.db.commit()
+
+    def image(self, url):
+        return self.db.execute("select type, data from images where url=?", (url,)).fetchone()
 
     def count(self):
         return self.db.execute("select count(*) from orders").fetchone()[0]
@@ -157,15 +184,41 @@ class Sync:
     """Re-reads what changed since the last successful pass. A failure (no
     network) is recorded and erases nothing: the copy stays browsable."""
 
-    def __init__(self, store, shopify, every=300):
+    def __init__(self, store, shopify, every=300, download=None):
         self.store, self.shopify, self.every = store, shopify, every
+        self.download = download or (lambda url: requests.get(url, timeout=20))
         self.running = threading.Lock()
+
+    def images(self):
+        """Downloads the thumbnails not stored yet. One that fails is skipped
+        and tried again at the next sync: a missing picture never blocks the orders.
+        Only raster images are kept: the page serves them from its own origin,
+        so an HTML or SVG answer would be a way to run script there."""
+
+        def fetch(url):
+            try:
+                r = self.download(url)
+                r.raise_for_status()
+            except requests.RequestException:
+                return url, None
+            return url, r
+
+        got = 0
+        # A few at a time: the first sync of a store has hundreds of them.
+        with ThreadPoolExecutor(DOWNLOADS) as pool:
+            for url, r in pool.map(fetch, self.store.missing_images()):
+                kind = r.headers.get("Content-Type", "").split(";")[0].strip().lower() if r else ""
+                if kind in IMAGE_TYPES:
+                    self.store.save_image(url, kind, r.content)
+                    got += 1
+        return got
 
     def run(self):
         if not self.running.acquire(blocking=False):
             return "already running"
         try:
-            q = core.sync_filter(self.store.get("last_update"))
+            fresh = self.store.get("schema") != SCHEMA
+            q = "" if fresh else core.sync_filter(self.store.get("last_update"))
             start, cursor, n, latest = time.time(), None, 0, self.store.get("last_update") or ""
             while True:
                 d = self.shopify.graphql(ORDERS, {"q": q, "c": cursor})["orders"]
@@ -176,7 +229,9 @@ class Sync:
                 if not d["pageInfo"]["hasNextPage"]:
                     break
                 cursor = d["pageInfo"]["endCursor"]
+            self.images()
             self.store.set(
+                schema=SCHEMA,
                 last_update=latest,
                 last_success=datetime.now(UTC).isoformat(),
                 last_error="",
@@ -225,6 +280,11 @@ def handler(store, sync):
             if u.path == "/api/orders":
                 orders, total = store.search(parse_qs(u.query).get("q", [""])[0])
                 return self.send({"orders": orders, "total": total})
+            if u.path == "/api/image":
+                found = store.image(parse_qs(u.query).get("u", [""])[0])
+                if found:
+                    return self.send(found[1], found[0])
+                return self.send({"error": "not found"}, code=404)
             if u.path == "/api/status":
                 return self.send(
                     {k: store.get(k) for k in ("last_success", "last_error", "progress")}

@@ -24,6 +24,8 @@ const badge = (text, cls = "") => `<span class="badge ${cls}">${esc(text)}</span
 const statusBadge = (table, key) => badge(...(table[key] || [key || "?", ""]));
 const fmtDate = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
 const money = (t) => (t && t.amount ? Number(t.amount).toLocaleString(undefined, { style: "currency", currency: t.currencyCode || "USD" }) : "");
+// Thumbnails come from the local copy (/api/image), so they show offline too.
+const thumb = (url, cls = "thumb") => (url ? `<img class="${cls}" src="/api/image?u=${encodeURIComponent(url)}" alt="" loading="lazy">` : `<span class="${cls}"></span>`);
 const propChips = (props) => Object.entries(props).map(([k, v]) => `<span class="prop"><b>${esc(k)}</b> ${linkify(v)}</span>`).join("");
 
 function summary(o) {
@@ -36,6 +38,7 @@ function summary(o) {
 function renderList() {
   $("#rows").innerHTML = orders.map((o, i) => `
     <tr data-i="${i}" class="${selected === o.id ? "selected" : ""}">
+      <td class="pic">${thumb((o.items.find((i) => i.image) || {}).image)}</td>
       <td><div class="num">${esc(o.name)}</div><div class="small">${fmtDate(o.date)}</div></td>
       <td><div>${esc(o.customer)}</div><div class="small">${esc(o.address.city || "")}</div></td>
       <td>${summary(o)}</td>
@@ -45,13 +48,13 @@ function renderList() {
 }
 
 function renderItem(i) {
-  return `<div class="item ${i.removed ? "removed" : ""}">
+  return `<div class="item ${i.removed ? "removed" : ""}">${thumb(i.image, "thumb big")}<div class="body">
     <div class="t">${esc(i.title)}${i.qty > 1 ? ` <span class="small">×${i.qty}</span>` : ""}</div>
     <div>${i.variant ? badge(i.variant) : ""}${i.sku ? `<span class="small">SKU ${esc(i.sku)}</span>` : ""}
       ${i.removed ? badge("Removed", "b-red") : ""}</div>
     ${i.components.map((c) => badge(`+ ${c.title}${c.variant ? ` (${c.variant})` : ""}`, "b-blue")).join("")}
     <div>${propChips(i.props)}</div>
-  </div>`;
+  </div></div>`;
 }
 
 function renderDetail(o) {

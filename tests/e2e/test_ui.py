@@ -17,6 +17,11 @@ from tests.test_app import FakeShopify
 pytestmark = pytest.mark.e2e
 playwright = pytest.importorskip("playwright.sync_api")
 
+# A 1x1 red PNG: the thumbnail the page must show from the local copy.
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
+    "0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082"
+)
 PACK = {"id": "g1", "title": "Service pack", "customAttributes": [{"key": "Colour", "value": "Matte black"}]}
 
 
@@ -25,7 +30,12 @@ def site():
     store = app.Store(":memory:")
     store.save(
         [
-            order([line("Bell", "Silver")], id="o1", name="#1001", updatedAt="2026-12-01T10:00:00Z"),
+            order(
+                [line("Bell", "Silver", image="https://cdn/bell.png")],
+                id="o1",
+                name="#1001",
+                updatedAt="2026-12-01T10:00:00Z",
+            ),
             order(
                 [line("Service pack", "Full", group=PACK), line("Chain oil", group=PACK)],
                 id="o2",
@@ -44,6 +54,7 @@ def site():
             ),
         ]
     )
+    store.save_image("https://cdn/bell.png", "image/png", PNG)
     sync = app.Sync(store, FakeShopify(error=requests.ConnectionError("no network")))
     srv = app.server(store, sync, 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -92,6 +103,9 @@ def test_click_an_order(site, page):
     page.locator("#rows tr", has_text="#1001").click()
     playwright.expect(page.locator("#detail h2")).to_have_text("#1001")
     playwright.expect(page.locator("#rows tr.selected")).to_contain_text("#1001")
+    img = page.locator("#detail .item img.thumb")
+    playwright.expect(img).to_be_visible()
+    assert img.evaluate("i => i.complete && i.naturalWidth") == 1  # served offline, from the database
 
 
 def test_sync_without_network_says_offline(site, page):

@@ -271,3 +271,67 @@ def test_main_refuses_incomplete_config(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     with pytest.raises(SystemExit, match="SHOPIFY_STORE must look like"):
         app.main()
+
+
+# ------------------------------------------------------------------ thumbnails
+class Image:
+    def __init__(self, kind, body=b"img", status=200):
+        self.headers, self.content, self.status_code = {"Content-Type": kind}, body, status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+
+def test_sync_downloads_each_thumbnail_once(store):
+    answers = {
+        "https://cdn/a.jpg": Image("image/jpeg; charset=binary", b"A"),
+        "https://cdn/b.svg": Image("image/svg+xml"),  # could carry script: refused
+        "https://cdn/c.htm": Image("text/html"),
+        "https://cdn/d.png": Image("image/png", status=404),
+    }
+    asked = []
+
+    def download(url):
+        asked.append(url)
+        if url == "https://cdn/e.png":
+            raise requests.ConnectionError("offline")
+        return answers[url]
+
+    lines = [line("A", image=u) for u in [*answers, "https://cdn/e.png", "https://cdn/a.jpg"]]
+    shop = FakeShopify(
+        [[order(lines, id="o1", name="#1")], [order([line("A", image="https://cdn/a.jpg")], id="o2", name="#2")]]
+    )
+    sync = app.Sync(store, shop, download=download)
+    assert sync.run() == "2 order(s) read"
+    assert sorted(asked) == sorted([*answers, "https://cdn/e.png"])  # each once, a.jpg shared by two orders
+    assert store.image("https://cdn/a.jpg") == ("image/jpeg", b"A")
+    for refused in ("https://cdn/b.svg", "https://cdn/c.htm", "https://cdn/d.png", "https://cdn/e.png"):
+        assert store.image(refused) is None
+    asked.clear()
+    shop.pages = [[]]
+    sync.run()
+    assert "https://cdn/a.jpg" not in asked  # stored: never downloaded again
+    assert "https://cdn/e.png" in asked  # failed: tried again
+
+
+def test_new_schema_rereads_everything(store):
+    store.set(last_update="2026-12-03T10:00:00Z", schema="1")
+    shop = FakeShopify([[]])
+    app.Sync(store, shop).run()
+    assert shop.queries[0]["q"] == ""
+    assert store.get("schema") == app.SCHEMA
+
+
+def test_server_image(server, store):
+    url, _ = server
+    store.save_image("https://cdn/a.jpg", "image/jpeg", b"JPEG")
+    assert get(url + "/api/image?u=" + urllib.request.quote("https://cdn/a.jpg", safe="")) == (
+        200,
+        "image/jpeg",
+        b"JPEG",
+    )
+    with pytest.raises(HTTPError) as e:
+        get(url + "/api/image?u=https://cdn/none.jpg")
+    e.value.close()
+    assert e.value.code == 404

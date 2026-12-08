@@ -1,8 +1,9 @@
 """Fake orders shaped like the Admin GraphQL answer, shared by the tests."""
 
 
-def line(title, variant=None, qty=1, attrs=(), group=None, sku="SKU-1", ordered=None):
+def line(title, variant=None, qty=1, attrs=(), group=None, sku="SKU-1", ordered=None, image=None):
     return {
+        "image": {"url": image} if image else None,
         "title": title,
         "variantTitle": variant,
         "sku": sku,

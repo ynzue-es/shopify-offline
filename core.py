@@ -49,7 +49,14 @@ def item(line, group_props=None):
         "ordered": line["quantity"],
         "removed": qty == 0,
         "props": {**(group_props or {}), **props(line.get("customAttributes"))},
+        "image": (line.get("image") or {}).get("url"),
     }
+
+
+def image_urls(o):
+    """Thumbnails of an order's line items, each once, in order of appearance."""
+    urls = ((line.get("image") or {}).get("url") for line in o["lineItems"]["nodes"])
+    return list(dict.fromkeys(u for u in urls if u))
 
 
 def view(o):

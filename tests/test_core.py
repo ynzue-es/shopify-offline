@@ -28,9 +28,25 @@ def test_item():
         "ordered": 2,
         "removed": True,
         "props": {"Colour": "Red", "Size": "M", "Note": "urgent"},
+        "image": None,
     }
+    assert core.item(line("Bell", image="https://cdn/b.jpg"))["image"] == "https://cdn/b.jpg"
     assert core.item(line("Bell"))["removed"] is False
     assert core.item(line("Bell"))["props"] == {}
+
+
+def test_image_urls():
+    o = order(
+        [
+            line("A", image="https://cdn/a.jpg"),
+            line("B"),
+            line("C", image="https://cdn/c.jpg"),
+            line("A again", image="https://cdn/a.jpg"),
+            {**line("D"), "image": {"url": None}},
+        ]
+    )
+    assert core.image_urls(o) == ["https://cdn/a.jpg", "https://cdn/c.jpg"]
+    assert core.image_urls(order()) == []
 
 
 def test_view_groups_a_bundle_into_one_item():
