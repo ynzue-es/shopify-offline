@@ -1,0 +1,277 @@
+"""Pure rules of core.py. This file alone must kill every mutant (make mutation)."""
+
+import pytest
+
+import core
+from tests.fixtures import line, order
+
+BUNDLE = {"id": "g1", "title": "Bike service pack", "customAttributes": [{"key": "Colour", "value": "Matte black"}]}
+
+
+def test_norm():
+    assert core.norm("#Zoë ÉTÉ") == " zoe ete"
+    assert core.norm(1001) == "1001"
+
+
+def test_props():
+    assert core.props([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}]) == {"a": "1", "b": "2"}
+    assert core.props(None) == {}
+
+
+def test_item():
+    li = line("Brake pads", "Front", qty=0, ordered=2, attrs=[("Colour", "Red"), ("Note", "urgent")])
+    assert core.item(li, {"Colour": "Black", "Size": "M"}) == {
+        "title": "Brake pads",
+        "variant": "Front",
+        "sku": "SKU-1",
+        "qty": 0,
+        "ordered": 2,
+        "removed": True,
+        "props": {"Colour": "Red", "Size": "M", "Note": "urgent"},
+    }
+    assert core.item(line("Bell"))["removed"] is False
+    assert core.item(line("Bell"))["props"] == {}
+
+
+def test_view_groups_a_bundle_into_one_item():
+    v = core.view(
+        order(
+            [
+                line("Service pack", "Full", group=BUNDLE),
+                line("Chain oil", group=BUNDLE, attrs=[("Size", "50 ml")]),
+                line("Gift wrap", group=BUNDLE),
+                line("Bell", "Silver"),
+            ]
+        )
+    )
+    pack, bell = v["items"]
+    assert pack["title"] == "Service pack"
+    assert pack["group"] == "Bike service pack"
+    assert pack["props"] == {"Colour": "Matte black"}
+    assert [(c["title"], c["props"]) for c in pack["components"]] == [
+        ("Chain oil", {"Colour": "Matte black", "Size": "50 ml"}),
+        ("Gift wrap", {"Colour": "Matte black"}),
+    ]
+    assert bell["components"] == []
+    assert "group" not in bell
+
+
+def test_view_loose_line_before_a_bundle():
+    v = core.view(order([line("Bell"), line("Pack", group=BUNDLE), line("Oil", group=BUNDLE)]))
+    assert [(i["title"], [c["title"] for c in i["components"]]) for i in v["items"]] == [
+        ("Bell", []),
+        ("Pack", ["Oil"]),
+    ]
+
+
+def test_view_two_bundles_stay_apart():
+    g2 = {"id": "g2", "title": "Other", "customAttributes": None}
+    v = core.view(order([line("A", group=BUNDLE), line("B", group=g2), line("B+", group=g2)]))
+    assert [(i["title"], [c["title"] for c in i["components"]]) for i in v["items"]] == [("A", []), ("B", ["B+"])]
+    assert v["items"][1]["props"] == {}
+
+
+def test_view_header():
+    o = order(
+        name="#1582",
+        cancelledAt="2026-12-02T00:00:00Z",
+        note="Ring twice",
+        tags=["vip"],
+        displayFinancialStatus="REFUNDED",
+        displayFulfillmentStatus="FULFILLED",
+        fulfillments=[
+            {"trackingInfo": [{"number": "6A1", "company": "Post", "url": "https://t/6A1"}]},
+            {"trackingInfo": None},
+        ],
+        metafields={"nodes": [{"namespace": "custom", "key": "link", "value": "https://example.com/x"}]},
+    )
+    v = core.view(o)
+    assert {
+        k: v[k]
+        for k in (
+            "id",
+            "name",
+            "number",
+            "date",
+            "cancelled",
+            "payment",
+            "fulfillment",
+            "customer",
+            "email",
+            "phone",
+            "shipping",
+            "note",
+            "tags",
+            "tracking",
+            "metafields",
+        )
+    } == {
+        "id": "gid://shopify/Order/1",
+        "name": "#1582",
+        "number": 1582,
+        "date": "2026-12-01T10:00:00Z",
+        "cancelled": True,
+        "payment": "REFUNDED",
+        "fulfillment": "FULFILLED",
+        "customer": "Zoë Martin",
+        "email": "zoe@example.com",
+        "phone": "+33600000001",
+        "shipping": "Standard",
+        "note": "Ring twice",
+        "tags": ["vip"],
+        "tracking": [{"number": "6A1", "company": "Post", "url": "https://t/6A1"}],
+        "metafields": [{"key": "custom.link", "value": "https://example.com/x"}],
+    }
+    assert v["total"] == {"amount": "49.90", "currencyCode": "EUR"}
+    assert v["address"]["city"] == "Lyon"
+    assert v["items"] == []
+
+
+def test_view_fallbacks():
+    v = core.view(
+        order(
+            customer=None,
+            email="o@example.com",
+            phone="+1",
+            shippingLine=None,
+            totalPriceSet=None,
+            fulfillments=None,
+            tags=None,
+            metafields=None,
+        )
+    )
+    assert (
+        v["customer"],
+        v["email"],
+        v["phone"],
+        v["shipping"],
+        v["total"],
+        v["tracking"],
+        v["tags"],
+        v["metafields"],
+        v["cancelled"],
+    ) == ("Z. Martin", "o@example.com", "+1", None, {}, [], [], [], False)
+    v = core.view(order(customer={"lastName": "Alone"}, shippingAddress=None, metafields={"nodes": None}))
+    assert (v["customer"], v["phone"], v["address"], v["metafields"]) == ("Alone", None, {}, [])
+    v = core.view(order(customer=None, shippingAddress={"phone": "+3"}))
+    assert (v["customer"], v["phone"], v["email"]) == ("", "+3", None)
+    assert core.view(order(name="Draft"))["number"] == 0
+    assert core.view(order(name="EU-1002"))["number"] == 1002
+
+
+def test_values_skips_ids_keys_and_booleans():
+    assert list(core.values({"id": "gid://1", "value": "Black", "n": [1, None, True, {"k": "v"}], "b": False})) == [
+        "Black",
+        "1",
+        "v",
+    ]
+
+
+def test_search_text():
+    o = order(
+        [line("Brake pads", "Front", attrs=[("Colour", "Röd")])],
+        displayFinancialStatus="REFUNDED",
+        displayFulfillmentStatus="FULFILLED",
+        cancelledAt="x",
+    )
+    t = core.search_text(o, core.view(o))
+    assert t.endswith(" refunded fulfilled shipped cancelled")
+    for word in (
+        "brake pads",
+        "front",
+        "rod",
+        "refunded",
+        "fulfilled shipped",
+        "cancelled",
+        "zoe martin",
+        "lyon",
+        "69001",
+        "1001",
+    ):
+        assert word in t, word
+    assert "displayfinancialstatus" not in t  # JSON keys are not indexed
+    assert "gid://" not in t
+    assert t == core.norm(t)
+
+
+def test_search_text_plain_order():
+    o = order(displayFinancialStatus="OTHER", displayFulfillmentStatus=None)
+    t = core.search_text(o, core.view(o))
+    assert t == core.norm(" ".join([*core.values(o), "Zoë Martin", "", ""]))
+    for absent in ("cancelled", "paid", "fulfilled", "refunded"):
+        assert absent not in t, absent
+
+
+@pytest.mark.parametrize(("status", "word"), sorted(core.STATUS_WORDS.items()))
+def test_search_text_status_words(status, word):
+    for field in ("displayFinancialStatus", "displayFulfillmentStatus"):
+        o = order(**{field: status})
+        assert word in core.search_text(o, core.view(o))
+
+
+@pytest.mark.parametrize(
+    ("q", "terms"),
+    [
+        ("#1582", (["1582"], [])),
+        ("  Zoë   LYON ", (["zoe", "lyon"], [])),
+        ("red -refunded", (["red"], ["refunded"])),
+        ("- -", ([], [])),
+        ("-a", ([], ["a"])),
+        ("a-b", (["a-b"], [])),
+        ("", ([], [])),
+    ],
+)
+def test_query_terms(q, terms):
+    assert core.query_terms(q) == terms
+
+
+def test_like():
+    assert core.like("a%b_c\\d") == "%a\\%b\\_c\\\\d%"
+
+
+def test_exact_number():
+    assert core.exact_number(["1582"]) == 1582
+    assert core.exact_number(["1582", "lyon"]) is None
+    assert core.exact_number(["lyon"]) is None
+    assert core.exact_number([]) is None
+
+
+def test_sync_filter():
+    assert core.sync_filter(None) == ""
+    assert core.sync_filter("") == ""
+    assert core.sync_filter("2026-12-08T10:00:00+00:00") == "updated_at:>='2026-12-08T09:50:00+00:00'"
+    assert core.sync_filter("2026-12-08T10:00:00Z") == "updated_at:>='2026-12-08T09:50:00+00:00'"
+
+
+def test_read_env():
+    assert core.read_env("# comment\nA=1\n B = \"two\" \nC='three=3'\nD=Xylophone\nno equals\n  # X=4\n") == {
+        "A": "1",
+        "B": "two",
+        "C": "three=3",
+        "D": "Xylophone",
+    }
+
+
+@pytest.mark.parametrize(
+    ("env", "problems"),
+    [
+        ({"SHOPIFY_STORE": "my-shop.myshopify.com", "SHOPIFY_ACCESS_TOKEN": "t"}, 0),
+        ({"SHOPIFY_STORE": "my-shop.myshopify.com", "SHOPIFY_CLIENT_ID": "i", "SHOPIFY_CLIENT_SECRET": "s"}, 0),
+        ({"SHOPIFY_STORE": "my-shop.myshopify.com", "SHOPIFY_CLIENT_ID": "i"}, 1),
+        ({"SHOPIFY_STORE": "my-shop.myshopify.com", "SHOPIFY_CLIENT_SECRET": "s"}, 1),
+        ({"SHOPIFY_STORE": "my-shop.myshopify.com"}, 1),
+        ({"SHOPIFY_STORE": "www.my-shop.com", "SHOPIFY_ACCESS_TOKEN": "t"}, 1),
+        ({"SHOPIFY_STORE": "https://my-shop.myshopify.com", "SHOPIFY_ACCESS_TOKEN": "t"}, 1),
+        ({"SHOPIFY_STORE": "my-shop.myshopify.com/", "SHOPIFY_ACCESS_TOKEN": "t"}, 1),
+        ({}, 2),
+    ],
+)
+def test_check_config(env, problems):
+    assert len(core.check_config(env)) == problems
+
+
+def test_check_config_messages():
+    assert core.check_config({}) == [
+        "SHOPIFY_STORE must look like your-store.myshopify.com",
+        "set SHOPIFY_ACCESS_TOKEN, or SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET",
+    ]

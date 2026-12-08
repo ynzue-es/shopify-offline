@@ -1,0 +1,104 @@
+"""The real page in a real browser: what the user SEES, not what the server returns.
+
+Runs the installed Google Chrome through Playwright (no browser download).
+Without Chrome: `.venv/bin/playwright install chromium` and set E2E_BROWSER=chromium.
+"""
+
+import os
+import threading
+
+import pytest
+import requests
+
+import app
+from tests.fixtures import line, order
+from tests.test_app import FakeShopify
+
+pytestmark = pytest.mark.e2e
+playwright = pytest.importorskip("playwright.sync_api")
+
+PACK = {"id": "g1", "title": "Service pack", "customAttributes": [{"key": "Colour", "value": "Matte black"}]}
+
+
+@pytest.fixture
+def site():
+    store = app.Store(":memory:")
+    store.save(
+        [
+            order([line("Bell", "Silver")], id="o1", name="#1001", updatedAt="2026-12-01T10:00:00Z"),
+            order(
+                [line("Service pack", "Full", group=PACK), line("Chain oil", group=PACK)],
+                id="o2",
+                name="#1582",
+                updatedAt="2026-12-02T10:00:00Z",
+                note="<img src=x onerror=window.pwned=1>",
+                metafields={"nodes": [{"namespace": "custom", "key": "manual", "value": "See https://example.com/m"}]},
+            ),
+            order(
+                [line("Helmet")],
+                id="o3",
+                name="#1600",
+                updatedAt="2026-12-03T10:00:00Z",
+                customer={"firstName": "Ana", "lastName": "Lopez"},
+                shippingAddress={"city": "Porto"},
+            ),
+        ]
+    )
+    sync = app.Sync(store, FakeShopify(error=requests.ConnectionError("no network")))
+    srv = app.server(store, sync, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+    srv.server_close()
+    store.db.close()
+
+
+@pytest.fixture
+def page():
+    with playwright.sync_playwright() as p:
+        name = os.environ.get("E2E_BROWSER", "chrome")
+        browser = p.chromium.launch(channel=None if name == "chromium" else name)
+        yield browser.new_page()
+        browser.close()
+
+
+def test_search_and_read_an_order(site, page):
+    expect = playwright.expect
+    page.goto(site)
+    expect(page.locator("#count")).to_have_text("3 orders")
+    expect(page.locator("#rows tr").first).to_contain_text("#1600")  # most recent first
+
+    page.fill("#q", "porto")
+    expect(page.locator("#count")).to_have_text("1 order")
+    expect(page.locator("#detail h2")).to_have_text("#1600")  # single result opens by itself
+
+    page.fill("#q", "zoe -1001")
+    expect(page.locator("#count")).to_have_text("1 order")
+
+    page.fill("#q", "1582")
+    detail = page.locator("#detail")
+    expect(detail.locator("h2")).to_have_text("#1582")
+    item = detail.locator(".item").first
+    expect(item).to_contain_text("Service pack")
+    expect(item).to_contain_text("+ Chain oil")  # bundle component on the same card
+    expect(item.locator(".prop")).to_have_text("Colour Matte black")
+    expect(detail.locator("a[href='https://example.com/m']")).to_be_visible()  # links in metafields
+    expect(detail).to_contain_text("<img src=x onerror=window.pwned=1>")  # shown as text…
+    assert page.evaluate("window.pwned") is None  # …never run
+
+
+def test_click_an_order(site, page):
+    page.goto(site)
+    page.locator("#rows tr", has_text="#1001").click()
+    playwright.expect(page.locator("#detail h2")).to_have_text("#1001")
+    playwright.expect(page.locator("#rows tr.selected")).to_contain_text("#1001")
+
+
+def test_sync_without_network_says_offline(site, page):
+    expect = playwright.expect
+    page.goto(site)
+    expect(page.locator("#status-text")).to_have_text("Synced never · 3 orders")
+    page.click("#sync")
+    expect(page.locator("#status")).to_have_class("offline")
+    expect(page.locator("#status-text")).to_have_text("Offline · copy from never · 3 orders")
+    expect(page.locator("#count")).to_have_text("3 orders")  # the copy is still there

@@ -1,0 +1,170 @@
+"""Pure rules: turn a Shopify order into something readable and searchable.
+
+No network and no database here, so everything is covered by pytest and
+validated by mutation testing (`make mutation`, 100 % of mutants killed).
+"""
+
+import re
+import unicodedata
+from datetime import datetime, timedelta
+
+# Incremental sync re-reads a small overlap: `updatedAt` has one-second
+# resolution, and an order edited during the previous pass must not slip through.
+OVERLAP = timedelta(minutes=10)
+# Friendly words added to the search index, so "refunded" or "unfulfilled"
+# find orders even though Shopify stores REFUNDED / UNFULFILLED.
+STATUS_WORDS = {
+    "PAID": "paid",
+    "PENDING": "pending",
+    "AUTHORIZED": "authorized",
+    "REFUNDED": "refunded",
+    "PARTIALLY_REFUNDED": "partially refunded",
+    "PARTIALLY_PAID": "partially paid",
+    "VOIDED": "voided",
+    "FULFILLED": "fulfilled shipped",
+    "UNFULFILLED": "unfulfilled",
+    "PARTIALLY_FULFILLED": "partially fulfilled",
+}
+
+
+def norm(s):
+    """Lower case, no accents, no "#": "#Zoë" and "zoe" match the same orders."""
+    s = unicodedata.normalize("NFKD", str(s).lower())
+    return "".join(c for c in s if not unicodedata.combining(c)).replace("#", " ")
+
+
+def props(attributes):
+    """Shopify `customAttributes` ([{key, value}]) -> {key: value}."""
+    return {a["key"]: a["value"] for a in attributes or []}
+
+
+def item(line, group_props=None):
+    """One line item. Its own properties win over those of its bundle."""
+    qty = line["currentQuantity"]
+    return {
+        "title": line["title"],
+        "variant": line.get("variantTitle"),
+        "sku": line.get("sku"),
+        "qty": qty,
+        "ordered": line["quantity"],
+        "removed": qty == 0,
+        "props": {**(group_props or {}), **props(line.get("customAttributes"))},
+    }
+
+
+def view(o):
+    """The order as a person reads it.
+
+    Lines that share a `lineItemGroup` (a bundle, or a product split by a Cart
+    Transform into a main item plus add-ons) come back as ONE entry: the first
+    line is the item, the others are its `components`. The group's properties
+    apply to every line of the group.
+    """
+    groups, items = {}, []
+    for line in o["lineItems"]["nodes"]:
+        g = line.get("lineItemGroup")
+        if not g:
+            items.append(item(line) | {"components": []})
+            continue
+        if g["id"] not in groups:
+            groups[g["id"]] = item(line, props(g.get("customAttributes"))) | {"components": [], "group": g["title"]}
+            items.append(groups[g["id"]])
+        else:
+            groups[g["id"]]["components"].append(item(line, props(g.get("customAttributes"))))
+    c = o.get("customer") or {}
+    a = o.get("shippingAddress") or {}
+    return {
+        "id": o["id"],
+        "name": o["name"],
+        "number": int(re.sub(r"\D", "", o["name"]) or 0),
+        "date": o["createdAt"],
+        "cancelled": bool(o.get("cancelledAt")),
+        "payment": o.get("displayFinancialStatus"),
+        "fulfillment": o.get("displayFulfillmentStatus"),
+        "total": (o.get("totalPriceSet") or {}).get("shopMoney") or {},
+        "customer": " ".join(x for x in (c.get("firstName"), c.get("lastName")) if x) or a.get("name") or "",
+        "email": o.get("email") or c.get("email"),
+        "phone": o.get("phone") or c.get("phone") or a.get("phone"),
+        "address": a,
+        "shipping": (o.get("shippingLine") or {}).get("title"),
+        "note": o.get("note"),
+        "tags": o.get("tags") or [],
+        "tracking": [t for f in o.get("fulfillments") or [] for t in f.get("trackingInfo") or []],
+        "metafields": [
+            {"key": f"{m['namespace']}.{m['key']}", "value": m["value"]}
+            for m in (o.get("metafields") or {}).get("nodes") or []
+        ],
+        "items": items,
+    }
+
+
+def values(x):
+    """Every VALUE of a JSON document, never its keys: indexing keys made
+    "alu" match every order, through the key "value"."""
+    if isinstance(x, dict):
+        for k, y in x.items():
+            if k != "id":
+                yield from values(y)
+    elif isinstance(x, list):
+        for y in x:
+            yield from values(y)
+    elif x is not None and not isinstance(x, bool):
+        yield str(x)
+
+
+def search_text(o, v):
+    """What the search bar looks into: every value of the order, plus status words."""
+    words = [*values(o), v["customer"], STATUS_WORDS.get(v["payment"], ""), STATUS_WORDS.get(v["fulfillment"], "")]
+    return norm(" ".join(words)) + (" cancelled" if v["cancelled"] else "")
+
+
+def query_terms(q):
+    """What the user typed -> (terms that must appear, terms that must not).
+
+    Every term may appear anywhere in the order, in any order. "-word" excludes.
+    """
+    keep, drop = [], []
+    for w in norm(q).split():
+        if w.startswith("-") and len(w) > 1:
+            drop.append(w[1:])
+        elif w != "-":
+            keep.append(w)
+    return keep, drop
+
+
+def like(term):
+    """LIKE pattern matching `term` literally: a typed % or _ is not a wildcard."""
+    return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def exact_number(terms):
+    """An order number typed alone ("1582", "#1582"), which goes first; else None."""
+    return int(terms[0]) if len(terms) == 1 and terms[0].isdigit() else None
+
+
+def sync_filter(last_update):
+    """Shopify search query for an incremental pass; empty the first time (read everything)."""
+    if not last_update:
+        return ""
+    since = datetime.fromisoformat(last_update) - OVERLAP
+    return f"updated_at:>='{since.isoformat()}'"
+
+
+def read_env(text):
+    """Contents of a .env file -> dict, without quotes or comments."""
+    out = {}
+    for line in text.splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip().strip("\"'")
+    return out
+
+
+def check_config(env):
+    """List of problems with the configuration; empty when it can run."""
+    problems = []
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.myshopify\.com", str(env.get("SHOPIFY_STORE"))):
+        problems.append("SHOPIFY_STORE must look like your-store.myshopify.com")
+    if not env.get("SHOPIFY_ACCESS_TOKEN") and not (env.get("SHOPIFY_CLIENT_ID") and env.get("SHOPIFY_CLIENT_SECRET")):
+        problems.append("set SHOPIFY_ACCESS_TOKEN, or SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET")
+    return problems

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shopify Offline</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><img src="/icon.svg" alt="" width="22" height="22"> Shopify Offline</a>
+  <input id="q" type="search" placeholder="Search anything: order #, customer, product, SKU, city, property…  (-word excludes)"
+         autofocus autocomplete="off" aria-label="Search orders">
+  <div id="status" role="status"><span class="dot"></span><span id="status-text">…</span>
+    <button id="sync" type="button">Sync</button></div>
+</header>
+<main>
+  <section id="list" class="card" aria-label="Orders"><div id="count"></div><table><tbody id="rows"></tbody></table></section>
+  <section id="detail" class="card" aria-live="polite"><div class="empty">Select an order.</div></section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

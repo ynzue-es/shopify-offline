@@ -1,0 +1,8 @@
+.env
+.venv/
+node_modules/
+orders.db
+*.db
+__pycache__/
+mutants/
+.ruff_cache/

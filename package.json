@@ -1,0 +1,10 @@
+{
+  "name": "shopify-offline",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@eslint/js": "^9",
+    "eslint": "^9",
+    "globals": "^16"
+  }
+}

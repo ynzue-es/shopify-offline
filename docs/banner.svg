@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1a0b"/><stop offset="1" stop-color="#1f3a14"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="24" fill="url(#bg)"/>
+  <g transform="translate(90 62) scale(2.75)">
+    <path d="M14 20h36l-3 36a4 4 0 0 1-4 4H21a4 4 0 0 1-4-4z" fill="#95bf47"/>
+    <path d="M24 24v-8a8 8 0 0 1 16 0v8" fill="none" stroke="#5e8e3e" stroke-width="4" stroke-linecap="round"/>
+    <path d="M26 42l5 5 9-11" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="330" y="140" fill="#fff" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="68" font-weight="700">Shopify Offline</text>
+  <text x="332" y="194" fill="#c9e3b0" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="28">Your orders, searchable where the network is not.</text>
+  <text x="332" y="236" fill="#8fb37a" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="20">Workshop · garage · warehouse · market stall</text>
+</svg>

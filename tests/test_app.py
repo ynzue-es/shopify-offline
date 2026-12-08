@@ -1,0 +1,273 @@
+"""Database, Shopify client, sync and web server, without any network."""
+
+import json
+import threading
+import time
+import urllib.request
+from urllib.error import HTTPError
+
+import pytest
+import requests
+
+import app
+from tests.fixtures import line, order
+
+
+def make(n, updated="2026-12-01T10:00:00Z", **kw):
+    return order([line("Brake pads", "Front")], id=f"gid://shopify/Order/{n}", name=f"#{n}", updatedAt=updated, **kw)
+
+
+@pytest.fixture
+def store():
+    s = app.Store(":memory:")
+    yield s
+    s.db.close()
+
+
+# ------------------------------------------------------------------ Store
+def test_store_search(store):
+    store.save(
+        [
+            make(1001),
+            make(1002, customer={"firstName": "Ana", "lastName": "Lopez"}),
+            make(1582, note="100% cotton_blend"),
+            make(10015),
+        ]
+    )
+    names = lambda q: [o["name"] for o in store.search(q)[0]]  # noqa: E731
+    assert store.count() == 4
+    assert names("") == ["#10015", "#1582", "#1002", "#1001"]  # most recent first
+    assert names("1001") == ["#1001", "#10015"]  # exact number first
+    assert names("#1582") == ["#1582"]
+    assert names("ana LOPEZ") == ["#1002"]
+    assert names("zoe -1001") == ["#1582"]  # -1001 also drops #10015
+    assert names("100%") == ["#1582"]  # % is literal
+    assert names("n_blend") == ["#1582"]  # _ is literal
+    assert names("x_x") == []
+    assert store.search("brake", limit=2)[1] == 4
+    assert len(store.search("brake", limit=2)[0]) == 2
+
+
+def test_store_save_replaces(store):
+    store.save([make(1001)])
+    store.save([make(1001, note="edited")])
+    assert store.count() == 1
+    assert store.search("edited")[1] == 1
+
+
+def test_store_state(store):
+    assert store.get("x") is None
+    store.set(x=1, y="two")
+    assert (store.get("x"), store.get("y")) == ("1", "two")
+
+
+# ------------------------------------------------------------------ Shopify
+class Response:
+    def __init__(self, data, status=200):
+        self.data, self.status_code = data, status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+    def json(self):
+        return self.data
+
+
+def test_shopify_access_token(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        app.requests, "post", lambda url, **kw: calls.append((url, kw)) or Response({"data": {"ok": 1}})
+    )
+    s = app.Shopify({"SHOPIFY_STORE": "a.myshopify.com", "SHOPIFY_ACCESS_TOKEN": "shpat_x"})
+    assert s.graphql("q", {"v": 1}) == {"ok": 1}
+    ((url, kw),) = calls
+    assert url == f"https://a.myshopify.com/admin/api/{app.API_VERSION}/graphql.json"
+    assert kw["headers"] == {"X-Shopify-Access-Token": "shpat_x"}
+    assert kw["json"] == {"query": "q", "variables": {"v": 1}}
+
+
+def test_shopify_client_credentials_renewed_once(monkeypatch):
+    calls = []
+
+    def post(url, **kw):
+        calls.append(url)
+        if url.endswith("/access_token"):
+            assert kw["json"] == {"grant_type": "client_credentials", "client_id": "i", "client_secret": "s"}
+            return Response({"access_token": "tok", "expires_in": 86399})
+        assert kw["headers"]["X-Shopify-Access-Token"] == "tok"
+        return Response({"data": {}})
+
+    monkeypatch.setattr(app.requests, "post", post)
+    s = app.Shopify({"SHOPIFY_STORE": "a.myshopify.com", "SHOPIFY_CLIENT_ID": "i", "SHOPIFY_CLIENT_SECRET": "s"})
+    s.graphql("q", {})
+    s.graphql("q", {})
+    assert [c.rsplit("/", 1)[1] for c in calls] == ["access_token", "graphql.json", "graphql.json"]
+    s.expires = time.time() + 60  # about to expire: renewed
+    s.graphql("q", {})
+    assert calls[-2].endswith("/access_token")
+
+
+def test_shopify_throttled_then_ok(monkeypatch):
+    answers = iter([Response({"errors": [{"extensions": {"code": "THROTTLED"}}]}), Response({"data": {"n": 2}})])
+    monkeypatch.setattr(app.requests, "post", lambda url, **kw: next(answers))
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    assert app.Shopify({"SHOPIFY_STORE": "a", "SHOPIFY_ACCESS_TOKEN": "t"}).graphql("q", {}) == {"n": 2}
+
+
+def test_shopify_errors(monkeypatch):
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    s = app.Shopify({"SHOPIFY_STORE": "a", "SHOPIFY_ACCESS_TOKEN": "t"})
+    monkeypatch.setattr(app.requests, "post", lambda url, **kw: Response({"errors": [{"message": "bad field"}]}))
+    with pytest.raises(RuntimeError, match="bad field"):
+        s.graphql("q", {})
+    monkeypatch.setattr(
+        app.requests, "post", lambda url, **kw: Response({"errors": [{"extensions": {"code": "THROTTLED"}}]})
+    )
+    with pytest.raises(RuntimeError, match="throttling"):
+        s.graphql("q", {})
+    monkeypatch.setattr(app.requests, "post", lambda url, **kw: Response({}, 401))
+    with pytest.raises(requests.HTTPError):
+        s.graphql("q", {})
+
+
+# ------------------------------------------------------------------ Sync
+class FakeShopify:
+    """Pages of orders, or an exception to play the network being down."""
+
+    def __init__(self, pages=(), error=None):
+        self.pages, self.error, self.queries = list(pages), error, []
+
+    def graphql(self, query, variables):
+        self.queries.append(variables)
+        if self.error:
+            raise self.error
+        nodes = self.pages.pop(0)
+        return {
+            "orders": {
+                "nodes": nodes,
+                "pageInfo": {"hasNextPage": bool(self.pages), "endCursor": f"c{len(self.pages)}"},
+            }
+        }
+
+
+def test_sync_pages_then_incremental(store):
+    shop = FakeShopify([[make(1001, "2026-12-01T10:00:00Z")], [make(1002, "2026-12-03T10:00:00Z")]])
+    sync = app.Sync(store, shop)
+    assert sync.run() == "2 order(s) read"
+    assert shop.queries == [{"q": "", "c": None}, {"q": "", "c": "c1"}]
+    assert store.count() == 2
+    assert store.get("last_update") == "2026-12-03T10:00:00Z"
+    assert store.get("last_error") == ""
+    assert store.get("last_success")
+    shop.pages = [[]]
+    assert sync.run() == "0 order(s) read"
+    assert shop.queries[-1] == {"q": "updated_at:>='2026-12-03T09:50:00+00:00'", "c": None}
+    assert store.get("last_update") == "2026-12-03T10:00:00Z"  # nothing new: unchanged
+
+
+def test_sync_offline_keeps_the_copy(store):
+    store.save([make(1001)])
+    shop = FakeShopify(error=requests.ConnectionError("no route to host"))
+    sync = app.Sync(store, shop)
+    assert sync.run().startswith("failed: no route to host")
+    assert store.count() == 1
+    assert "ConnectionError: no route to host" in store.get("last_error")
+    assert not sync.running.locked()  # released, the next attempt can run
+
+
+def test_sync_runs_once_at_a_time(store):
+    sync = app.Sync(store, FakeShopify([[]]))
+    sync.running.acquire()
+    assert sync.run() == "already running"
+
+
+def test_sync_loop_waits_less_after_a_failure(store, monkeypatch):
+    sync = app.Sync(store, FakeShopify(), every=300)
+    results, waits = iter(["failed: x", "1 order(s) read"]), []
+    monkeypatch.setattr(sync, "run", lambda: next(results))
+
+    def sleep(s):
+        waits.append(s)
+        if len(waits) == 2:
+            raise SystemExit
+
+    monkeypatch.setattr(app.time, "sleep", sleep)
+    with pytest.raises(SystemExit):
+        sync.loop()
+    assert waits == [app.RETRY_SECONDS, 300]
+
+
+# ------------------------------------------------------------------ server
+@pytest.fixture
+def server(store):
+    store.save([make(1001), make(1002)])
+    sync = app.Sync(store, FakeShopify([[make(1003)]]))
+    srv = app.server(store, sync, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}", sync
+    srv.shutdown()
+    srv.server_close()
+
+
+def get(url):
+    with urllib.request.urlopen(url, timeout=5) as r:  # noqa: S310 - local test server
+        return r.status, r.headers["Content-Type"], r.read()
+
+
+def test_server_pages(server):
+    url, _ = server
+    assert get(url + "/")[1].startswith("text/html")
+    assert get(url + "/app.js")[1].startswith("text/javascript")
+    assert get(url + "/style.css")[1].startswith("text/css")
+    assert get(url + "/icon.svg")[1] == "image/svg+xml"
+
+
+@pytest.mark.parametrize("path", ["/../.env", "/%2e%2e/.env", "/../app.py", "/nothing.js", "/api/nope", "/README.md"])
+def test_server_refuses(server, path):
+    url, _ = server
+    with pytest.raises(HTTPError) as e:
+        get(url + path)
+    e.value.close()
+    assert e.value.code == 404
+
+
+def test_server_api(server):
+    url, _ = server
+    _, _, body = get(url + "/api/orders?q=" + urllib.request.quote("#1002"))
+    d = json.loads(body)
+    assert (d["total"], d["orders"][0]["name"]) == (1, "#1002")
+    status = json.loads(get(url + "/api/status")[2])
+    assert (status["orders"], status["running"], status["last_success"]) == (2, False, None)
+
+    req = urllib.request.Request(url + "/api/sync", method="POST")  # noqa: S310 - local test server
+    with urllib.request.urlopen(req, timeout=5) as r:  # noqa: S310
+        assert json.loads(r.read()) == {"ok": True}
+    for _ in range(100):
+        if json.loads(get(url + "/api/status")[2])["orders"] == 3:
+            break
+        time.sleep(0.02)
+    assert json.loads(get(url + "/api/status")[2])["orders"] == 3
+    with pytest.raises(HTTPError) as e:
+        urllib.request.urlopen(urllib.request.Request(url + "/api/other", method="POST"), timeout=5)  # noqa: S310
+    e.value.close()
+
+
+# ------------------------------------------------------------------ configuration
+def test_load_env(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text("SHOPIFY_STORE=a.myshopify.com\nPORT=9000\nOTHER=x\n")
+    monkeypatch.setattr(app, "HERE", tmp_path)
+    monkeypatch.setenv("PORT", "9100")
+    monkeypatch.setenv("HOME_SECRET", "not read")
+    env = app.load_env()
+    assert env["SHOPIFY_STORE"] == "a.myshopify.com"
+    assert env["PORT"] == "9100"  # the environment wins over .env
+    assert "HOME_SECRET" not in env
+
+
+def test_main_refuses_incomplete_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "HERE", tmp_path)
+    for k in ("SHOPIFY_STORE", "SHOPIFY_ACCESS_TOKEN", "SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(SystemExit, match="SHOPIFY_STORE must look like"):
+        app.main()

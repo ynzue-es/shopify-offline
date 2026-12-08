@@ -1,0 +1,30 @@
+[project]
+name = "shopify-offline"
+version = "1.0.0"
+description = "Your Shopify orders, searchable without a network."
+requires-python = ">=3.11"
+dependencies = ["requests>=2.31"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "mutmut>=3", "ruff>=0.6", "playwright>=1.45"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["mutants", "node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "PIE", "RET", "PERF", "S", "BLE", "G", "RUF"]
+ignore = ["E501"]   # the formatter decides line length
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]   # assert is pytest's tool
+"scripts/**" = ["S603"] # runs mutmut with fixed arguments
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers -p no:cacheprovider"
+markers = ["e2e: real browser run (Chrome or Chromium through Playwright)"]
+# A warning is an error: otherwise they pile up and nobody reads them.
+filterwarnings = ["error"]
