@@ -392,14 +392,19 @@ def test_store_filters(store):
     )
     names = lambda r: sorted(o["name"] for o in r[0])  # noqa: E731
     assert store.filters()[0] == {
-        "name": "",
+        "name": "Option 1",
         "values": [{"value": "30x40", "count": 2}, {"value": "40x50", "count": 2}],
     }
-    assert [f["name"] for f in store.filters()] == ["", "Couleur"]  # "Colour: Black" is seen once only
-    assert names(store.search("", filters=[("", "30x40"), ("", "40x50")])) == ["#1", "#2", "#3", "#4"]  # OR
-    assert names(store.search("", filters=[("", "40x50"), ("Couleur", "Blanc")])) == ["#3", "#4"]  # AND
-    assert names(store.search("", filters=[("", "50x70")])) == []  # removed lines are not filters
-    assert names(store.search("noir", filters=[("", "30x40")])) == ["#1"]  # with the search bar
+    assert [f["name"] for f in store.filters()] == ["Option 1", "Couleur"]  # "Colour: Black" is seen once only
+    assert names(store.search("", filters=[("Option 1", "30x40"), ("Option 1", "40x50")])) == [
+        "#1",
+        "#2",
+        "#3",
+        "#4",
+    ]  # OR
+    assert names(store.search("", filters=[("Option 1", "40x50"), ("Couleur", "Blanc")])) == ["#3", "#4"]  # AND
+    assert names(store.search("", filters=[("Option 1", "50x70")])) == []  # removed lines are not filters
+    assert names(store.search("noir", filters=[("Option 1", "30x40")])) == ["#1"]  # with the search bar
     store.save_settings(list(app.core.FIELDS), "", "Couleur: Colour\nNoir: Black")
     assert store.filters()[1] == {
         "name": "Couleur",
@@ -407,7 +412,7 @@ def test_store_filters(store):
     }
     assert names(store.search("", filters=[("Couleur", "Noir")])) == ["#1", "#2"]
     store.save([poster(1, "40x50", "Couleur", "Blanc")])  # an edited order is filed again
-    assert names(store.search("", filters=[("", "30x40")])) == ["#2"]
+    assert names(store.search("", filters=[("Option 1", "30x40")])) == ["#2"]
 
 
 def test_store_fills_filters_of_an_older_copy(tmp_path):
@@ -418,6 +423,11 @@ def test_store_fills_filters_of_an_older_copy(tmp_path):
     s.db.commit()
     s.db.close()
     s = app.Store(path)
+    assert s.filters() == []  # same rules version: nothing refiled
+    s.set(facets="1")  # older rules: refiled at the next start
+    s.db.close()
+    s = app.Store(path)
+    assert s.get("facets") == app.FACETS
     assert s.filters()[0]["values"] == [{"value": "30x40", "count": 1}]
     s.db.close()
 

@@ -11,9 +11,9 @@ const STRINGS = {
     search: "Search anything: order #, customer, product, SKU, city, property…  (-word excludes)",
     sync: "Sync", settings: "Settings", select: "Select an order.", none: "No order matches.",
     orders: (n) => `${n} order${n === 1 ? "" : "s"}`, range: (a, b, n) => `${a}–${b} of ${n}`,
-    prev: "Previous", next: "Next", variant: "Variant", clear: "Clear filters",
+    prev: "Previous", next: "Next", clear: "Clear filters",
     aliasesTitle: "Group filters",
-    aliasesHelp: "One group per line, \"Label: other name | other name\". For properties written in your customers' languages, e.g. \"Black: Noir | Schwarz\".",
+    aliasesHelp: "One group per line, \"Label: other name | other name\". For properties written in your customers' languages, e.g. \"Black: Noir | Schwarz\". Variant options are Option 1, Option 2…: \"Size: Option 1\" names them.",
     items: (n) => `${n} item${n === 1 ? "" : "s"}`,
     synced: (a, n) => `Synced ${a} · ${n} orders`, syncing: (p) => `Syncing… ${p}`,
     offline: (a, n) => `Offline · copy from ${a} · ${n} orders`, stopped: "Local server stopped",
@@ -35,9 +35,9 @@ const STRINGS = {
     search: "Tout chercher : n° de commande, client, produit, SKU, ville, propriété…  (-mot pour exclure)",
     sync: "Synchroniser", settings: "Réglages", select: "Choisis une commande.", none: "Aucune commande ne correspond.",
     orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, range: (a, b, n) => `${a}–${b} sur ${n}`,
-    prev: "Précédent", next: "Suivant", variant: "Variante", clear: "Effacer les filtres",
+    prev: "Précédent", next: "Suivant", clear: "Effacer les filtres",
     aliasesTitle: "Regrouper les filtres",
-    aliasesHelp: "Un groupe par ligne, « Libellé: autre nom | autre nom ». Pour les propriétés écrites dans la langue de tes clients, par ex. « Noir: Black | Schwarz ».",
+    aliasesHelp: "Un groupe par ligne, « Libellé: autre nom | autre nom ». Pour les propriétés écrites dans la langue de tes clients, par ex. « Noir: Black | Schwarz ». Les options de variante s'appellent Option 1, Option 2… : « Taille: Option 1 » les nomme.",
     items: (n) => `${n} article${n > 1 ? "s" : ""}`,
     synced: (a, n) => `À jour ${a} · ${n} commandes`, syncing: (p) => `Synchronisation… ${p}`,
     offline: (a, n) => `Hors ligne · copie ${a} · ${n} commandes`, stopped: "Serveur local arrêté",
@@ -165,7 +165,7 @@ async function loadFilters() {
   $("#filters").innerHTML = list.map((f, i) => {
     const on = f.values.filter((x) => isChosen(f.name, x.value)).map((x) => x.value);
     return `<details class="filter${on.length ? " on" : ""}" data-name="${esc(f.name)}"${openMenu === f.name ? " open" : ""}>
-      <summary>${esc(f.name || t("variant"))}${on.length ? `: ${esc(on.join(", "))}` : ""}</summary>
+      <summary>${esc(f.name)}${on.length ? `: ${esc(on.join(", "))}` : ""}</summary>
       <div class="menu">${f.values.map((x) => `<label><input type="checkbox" data-i="${i}" value="${esc(x.value)}"
         ${isChosen(f.name, x.value) ? "checked" : ""}> ${esc(x.value)} <span class="small">${x.count}</span></label>`).join("")}</div>
     </details>`;

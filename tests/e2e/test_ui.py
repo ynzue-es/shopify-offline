@@ -190,14 +190,14 @@ def test_filters(site, page):
             order([line("Poster", "40x50", attrs=[("Couleur", "Noir")])], id="f3", name="#3003"),
         ]
     )
-    site.store.save_settings(list(app.core.FIELDS), "", "Couleur: Colour\nNoir: Black")
+    site.store.save_settings(list(app.core.FIELDS), "", "Couleur: Colour\nNoir: Black\nSize: Option 1")
     page.goto(site)
     expect(page.locator("#count")).to_have_text("6 orders")
-    size = page.locator("#filters details", has_text="Variant")
+    size = page.locator("#filters details", has_text="Size")
     size.locator("summary").click()
     size.get_by_label("30x40").check()
     expect(page.locator("#count")).to_have_text("2 orders")
-    expect(page.locator("#filters details.on summary")).to_have_text("Variant: 30x40")
+    expect(page.locator("#filters details.on summary")).to_have_text("Size: 30x40")
     size.get_by_label("40x50").check()  # same filter: either size
     expect(page.locator("#count")).to_have_text("3 orders")
     colour = page.locator("#filters details", has_text="Couleur")

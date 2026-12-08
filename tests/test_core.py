@@ -361,20 +361,23 @@ def test_page_number(raw, total, page):
 def test_facets():
     o = order(
         [
-            line("Poster", "30x40", attrs=[("Colour", "Black"), ("_hidden", "x"), ("Empty", "")]),
+            line("Poster", "30x40 / Black", attrs=[("Colour", "Matt"), ("_hidden", "x"), ("Empty", "")]),
             line("Poster", "30x40", attrs=[("Engraving", "a" * 61), ("Cover", "https://cdn/x.png")]),
             line("Gone", "50x70", qty=0, attrs=[("Colour", "White")]),
             line("Pack", "Full", group=BUNDLE),
             line("Oil", group=BUNDLE),
-            line("Card", attrs=[("Message", "a" * 60)]),
+            line("Card", "A /  / B", attrs=[("Message", "a" * 60)]),
         ]
     )
     assert core.facets(o) == [
-        ("", "30x40"),
-        ("", "Full"),
-        ("Colour", "Black"),
+        ("Colour", "Matt"),
         ("Colour", "Matte black"),
         ("Message", "a" * 60),
+        ("Option 1", "30x40"),
+        ("Option 1", "A"),
+        ("Option 1", "Full"),
+        ("Option 2", "Black"),
+        ("Option 3", "B"),  # an empty option is skipped, the next keeps its place
     ]
 
 
@@ -386,7 +389,7 @@ def test_facets_skip_removed_bundle_components():
             line("Chain", "Gold", group=BUNDLE),
         ]
     )
-    assert core.facets(o) == [("", "Full"), ("", "Gold"), ("Colour", "Matte black")]
+    assert core.facets(o) == [("Colour", "Matte black"), ("Option 1", "Full"), ("Option 1", "Gold")]
 
 
 def test_read_aliases():
@@ -412,9 +415,10 @@ def test_canonical():
 
 
 ROWS = [
-    ("o1", "", "30x40"),
-    ("o2", "", "30x40"),
-    ("o3", "", "50x70"),
+    ("o1", "Option 1", "30x40"),
+    ("o2", "Option 1", "30x40"),
+    ("o3", "Option 1", "50x70"),
+    ("o3", "Option 2", "Blanc"),
     ("o1", "Couleur", "Noir"),
     ("o2", "Colour", "Black"),
     ("o3", "Colour", "White"),
@@ -429,12 +433,17 @@ ROWS = [
 
 
 def test_filter_list():
-    aliases = core.read_aliases("Couleur: Colour\nNoir: Black\nVariant: ")
+    aliases = core.read_aliases("Couleur: Colour | Option 2\nNoir: Black\nFormat: Option 1")
     assert core.filter_list(ROWS, aliases) == [
-        {"name": "", "values": [{"value": "30x40", "count": 2}, {"value": "50x70", "count": 1}]},
-        {"name": "Couleur", "values": [{"value": "Noir", "count": 2}]},
+        {"name": "Couleur", "values": [{"value": "Noir", "count": 2}, {"value": "Blanc", "count": 1}]},
+        {"name": "Format", "values": [{"value": "30x40", "count": 2}, {"value": "50x70", "count": 1}]},
         {"name": "Size", "values": [{"value": "M", "count": 3}, {"value": "S", "count": 2}]},
     ]
+
+
+def test_filter_list_options_first():
+    rows = [("o1", "Option 1", "S"), ("o1", "Colour", "Red"), ("o2", "Colour", "Red")]
+    assert [f["name"] for f in core.filter_list(rows, {})] == ["Option 1", "Colour"]
 
 
 def test_filter_list_minimum_and_ties():
@@ -445,10 +454,6 @@ def test_filter_list_minimum_and_ties():
         {"name": "B2", "values": [{"value": "q", "count": 1}]},
     ]
     assert core.filter_list(rows, {}) == []
-
-
-def test_filter_list_variant_name_is_never_renamed():
-    assert core.filter_list([("o1", "", "S")], {"": "Taille"}) == [{"name": "", "values": [{"value": "S", "count": 1}]}]
 
 
 @pytest.mark.parametrize(
@@ -467,12 +472,17 @@ def test_parse_filters(raw, pairs):
 
 
 def test_filter_groups():
-    stored = [("", "30x40"), ("", "50x70"), ("Couleur", "Noir"), ("Colour", "Black"), ("Colour", "White")]
-    aliases = core.read_aliases("Couleur: Colour\nNoir: Black\n: x")
-    chosen = [("", "30x40"), ("", "50x70"), ("Couleur", "Noir"), ("Size", "XL")]
+    stored = [
+        ("Option 1", "30x40"),
+        ("Option 1", "50x70"),
+        ("Couleur", "Noir"),
+        ("Colour", "Black"),
+        ("Colour", "White"),
+    ]
+    aliases = core.read_aliases("Couleur: Colour\nNoir: Black")
+    chosen = [("Option 1", "30x40"), ("Option 1", "50x70"), ("Couleur", "Noir"), ("Size", "XL")]
     assert core.filter_groups(chosen, stored, aliases) == [
-        [("", "30x40"), ("", "50x70")],
+        [("Option 1", "30x40"), ("Option 1", "50x70")],
         [("Couleur", "Noir"), ("Colour", "Black")],
         [],
     ]
-    assert core.filter_groups([("Taille", "30x40")], stored, {"": "Taille"}) == [[]]

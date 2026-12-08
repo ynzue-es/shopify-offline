@@ -40,6 +40,8 @@ RETRY_SECONDS = 60  # after a failed sync (no network), try again sooner
 # instead of only those changed since the last pass (2: line item images,
 # 3: fields chosen in the settings).
 SCHEMA = "3"
+# Version of the filter rules (core.facets): a change refiles the local copy.
+FACETS = "2"
 # Thumbnails are stored IN the database, so they show offline too. Shopify's
 # CDN resizes them: 160 px is enough to recognise a product, about 8 KB each.
 THUMBNAIL = 160
@@ -70,9 +72,11 @@ class Store:
         # is an indexed lookup and not a scan of every order's JSON.
         self._write("create table if not exists facets (order_id text, name text, value text)")
         self._write("create index if not exists facets_pair on facets (name, value)")
-        if not self._read("select 1 from facets limit 1"):
-            # A copy made before filters existed: fill them from what is stored.
+        if self.get("facets") != FACETS:
+            # A copy made before filters existed, or with older rules: refile every
+            # order from what is stored, no need to download anything.
             self.index_facets([json.loads(raw) for (raw,) in self._read("select raw from orders")])
+            self.set(facets=FACETS)
 
     def _read(self, sql, args=()):
         with self.lock:

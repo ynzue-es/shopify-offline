@@ -149,25 +149,30 @@ def view(o):
     }
 
 
-# Filters: the facet name of a line's variant. Property names come from the
-# store, so the variant gets an empty name the page translates ("Variant").
-VARIANT = ""
+# Filters. A variant title is its options joined by " / " ("30x40 / Black"), in
+# the product's option order: each part is its own filter, "Option 1", "Option 2"…
+# The title is kept and not the variant's current options, which describe the
+# product as it is today: an option removed since then would vanish from past
+# orders. The real option names are not in the order; the user names them with
+# a grouping ("Size: Option 1"), and "Option" reads the same in French.
+OPTION = "Option "
 # A property longer than this, or holding a link, is free text (an engraving, a
 # message, a file), not something to filter on.
 FILTER_MAX_LENGTH = 60
 
 
 def facets(o):
-    """(name, value) pairs an order can be filtered on: the variant of each line
-    still in the order, and its short properties (size, colour, add-on…).
+    """(name, value) pairs an order can be filtered on: the variant options of
+    each line still in the order, and its short properties (colour, add-on…).
     Nothing is decided per store: the filters are whatever the orders carry."""
     out = set()
     for i in view(o)["items"]:
         for x in [i, *i["components"]]:
             if x["removed"]:
                 continue
-            if x["variant"]:
-                out.add((VARIANT, x["variant"]))
+            for k, part in enumerate((x["variant"] or "").split(" / ")):
+                if part:
+                    out.add((f"{OPTION}{k + 1}", part))
             for k, v in x["props"].items():
                 if v and not k.startswith("_") and len(v) <= FILTER_MAX_LENGTH and "://" not in v:
                     out.add((k, v))
@@ -203,19 +208,22 @@ def filter_list(rows, aliases, minimum=2):
     """Facet rows (order id, name, value) -> the filters the page offers.
 
     A property value seen in fewer than `minimum` orders is dropped: it is text
-    typed once, not a choice. Variants always stay, a size sold once included.
-    The variant comes first, then names alphabetically; values by popularity."""
-    orders = {}
+    typed once, not a choice. Variant options always stay, a size sold once
+    included. Options come first, then names alphabetically; values by popularity."""
+    orders, options = {}, set()
     for oid, name, value in rows:
-        key = (name if name == VARIANT else canonical(name, aliases), canonical(value, aliases))
+        key = (canonical(name, aliases), canonical(value, aliases))
         orders.setdefault(key, set()).add(oid)
+        if name.startswith(OPTION):
+            options.add(key)
     out = {}
     for (name, value), ids in orders.items():
-        if name == VARIANT or len(ids) >= minimum:
+        if (name, value) in options or len(ids) >= minimum:
             out.setdefault(name, []).append({"value": value, "count": len(ids)})
+    first = {name for name, _ in options}
     return [
         {"name": n, "values": sorted(out[n], key=lambda v: (-v["count"], v["value"]))}
-        for n in sorted(out, key=lambda n: (n != VARIANT, norm(n)))
+        for n in sorted(out, key=lambda n: (n not in first, norm(n)))
     ]
 
 
@@ -237,7 +245,7 @@ def filter_groups(chosen, stored, aliases):
     for name, value in chosen:
         groups.setdefault(name, [])
         for n, v in stored:
-            if (n if n == VARIANT else canonical(n, aliases)) == name and canonical(v, aliases) == value:
+            if canonical(n, aliases) == name and canonical(v, aliases) == value:
                 groups[name].append((n, v))
     return list(groups.values())
 
