@@ -175,7 +175,10 @@ def facets(o):
 
 
 def read_aliases(text):
-    """Grouping lines from the settings, "Label: alias, alias" -> {alias: label}.
+    """Grouping lines from the settings, "Label: alias | alias" -> {alias: label}.
+
+    "|" and not a comma between aliases: values carry commas ("+4,90 €",
+    "Wrapped, ready to give"), splitting on them cut every such value in two.
 
     Customers write properties in their own language: "Colour: Black" and
     "Couleur: Noir" are the same filter only if the user says so. One table
@@ -185,7 +188,7 @@ def read_aliases(text):
         label, sep, rest = row.partition(":")
         label = label.strip()
         if sep and label:
-            for a in [label, *rest.split(",")]:
+            for a in [label, *rest.split("|")]:
                 if a.strip():
                     out[norm(a).strip()] = label
     return out

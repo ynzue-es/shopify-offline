@@ -390,7 +390,7 @@ def test_facets_skip_removed_bundle_components():
 
 
 def test_read_aliases():
-    text = "Black: Noir , Schwarz,\nno colon here\n: orphan\nCouleur:\n  Size : Taille"
+    text = "Black: Noir | Schwarz|\nno colon here\n: orphan\nCouleur:\n  Size : Taille"
     assert core.read_aliases(text) == {
         "black": "Black",
         "noir": "Black",
@@ -401,6 +401,7 @@ def test_read_aliases():
     }
     assert core.read_aliases("") == {}
     assert core.read_aliases("Time: 10:30") == {"time": "Time", "10:30": "Time"}
+    assert core.read_aliases("NFC: Add (+4,90 €)") == {"nfc": "NFC", "add (+4,90 €)": "NFC"}
     assert core.read_aliases("Weiß: Blänc")["blanc"] == "Weiß"
 
 
