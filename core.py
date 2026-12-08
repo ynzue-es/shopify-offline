@@ -14,17 +14,60 @@ OVERLAP = timedelta(minutes=10)
 # Friendly words added to the search index, so "refunded" or "unfulfilled"
 # find orders even though Shopify stores REFUNDED / UNFULFILLED.
 STATUS_WORDS = {
-    "PAID": "paid",
-    "PENDING": "pending",
-    "AUTHORIZED": "authorized",
-    "REFUNDED": "refunded",
-    "PARTIALLY_REFUNDED": "partially refunded",
-    "PARTIALLY_PAID": "partially paid",
-    "VOIDED": "voided",
-    "FULFILLED": "fulfilled shipped",
-    "UNFULFILLED": "unfulfilled",
-    "PARTIALLY_FULFILLED": "partially fulfilled",
+    "PAID": "paid payee",
+    "PENDING": "pending en attente",
+    "AUTHORIZED": "authorized autorisee",
+    "REFUNDED": "refunded remboursee",
+    "PARTIALLY_REFUNDED": "partially refunded remboursee partiellement",
+    "PARTIALLY_PAID": "partially paid payee partiellement",
+    "VOIDED": "voided annulee",
+    "FULFILLED": "fulfilled shipped expediee traitee",
+    "UNFULFILLED": "unfulfilled non traitee",
+    "PARTIALLY_FULFILLED": "partially fulfilled partiellement traitee",
 }
+
+
+# What can be downloaded, by group: each one can be ticked or unticked in the
+# settings. The order number, dates, statuses and the products themselves are
+# always read. `scope` is the Shopify access scope the group needs.
+FIELDS = {
+    "customer": {"order": "email phone customer { firstName lastName email phone }", "scope": "read_customers"},
+    "address": {
+        "order": "shippingAddress { name company address1 address2 zip city province country phone }",
+        "scope": "read_customers",
+    },
+    "prices": {"order": "totalPriceSet { shopMoney { amount currencyCode } }"},
+    "shipping": {"order": "shippingLine { title } fulfillments { trackingInfo { number company url } }"},
+    "notes": {"order": "note tags"},
+    "metafields": {"order": "metafields(first: 20) { nodes { namespace key value } }"},
+    "properties": {"line": "customAttributes { key value } lineItemGroup { id title customAttributes { key value } }"},
+    "images": {"line": "image { url(transform: { maxWidth: THUMB, maxHeight: THUMB }) }"},
+}
+QUERY = """query($q: String!, $c: String) { orders(first: PAGE, after: $c, query: $q, sortKey: UPDATED_AT) {
+  pageInfo { hasNextPage endCursor }
+  nodes { id name createdAt updatedAt cancelledAt displayFinancialStatus displayFulfillmentStatus ORDER
+    lineItems(first: 100) { nodes { title variantTitle sku quantity currentQuantity LINE } } } } }"""
+
+
+def clean_fields(chosen):
+    """Ticked groups, known ones only, in a stable order; None means all of them."""
+    return list(FIELDS) if chosen is None else [f for f in FIELDS if f in chosen]
+
+
+def build_query(fields, page=25, thumb=160):
+    """The orders query for the ticked groups: what is not ticked is never downloaded."""
+    part = lambda kind: " ".join(FIELDS[f][kind] for f in fields if kind in FIELDS[f])  # noqa: E731
+    return (
+        QUERY.replace("ORDER", part("order"))
+        .replace("LINE", part("line"))
+        .replace("PAGE", str(page))
+        .replace("THUMB", str(thumb))
+    )
+
+
+def schema(version, fields):
+    """Changes when the query changes, which makes the next sync re-read every order."""
+    return f"{version}:{','.join(fields)}"
 
 
 def norm(s):
@@ -122,7 +165,7 @@ def values(x):
 def search_text(o, v):
     """What the search bar looks into: every value of the order, plus status words."""
     words = [*values(o), v["customer"], STATUS_WORDS.get(v["payment"], ""), STATUS_WORDS.get(v["fulfillment"], "")]
-    return norm(" ".join(words)) + (" cancelled" if v["cancelled"] else "")
+    return norm(" ".join(words)) + (" cancelled annulee" if v["cancelled"] else "")
 
 
 def query_terms(q):

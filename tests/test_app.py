@@ -320,7 +320,7 @@ def test_new_schema_rereads_everything(store):
     shop = FakeShopify([[]])
     app.Sync(store, shop).run()
     assert shop.queries[0]["q"] == ""
-    assert store.get("schema") == app.SCHEMA
+    assert store.get("schema") == f"{app.SCHEMA}:{','.join(app.core.FIELDS)}"
 
 
 def test_server_image(server, store):
@@ -335,3 +335,74 @@ def test_server_image(server, store):
         get(url + "/api/image?u=https://cdn/none.jpg")
     e.value.close()
     assert e.value.code == 404
+
+
+# ------------------------------------------------------------------ settings
+def test_settings_default_and_saved(store):
+    assert store.settings() == {"fields": list(app.core.FIELDS), "lang": ""}
+    store.save_settings(["images", "bogus"], "fr")
+    assert store.settings() == {"fields": ["images"], "lang": "fr"}
+    store.save_settings([], "xx")
+    assert store.settings() == {"fields": [], "lang": ""}
+
+
+def test_sync_follows_the_settings(store):
+    store.save_settings(["customer"], "en")
+    shop = FakeShopify([[order([line("A", image="https://cdn/a.jpg")], id="o1")]])
+    asked = []
+    sync = app.Sync(store, shop, download=lambda u: asked.append(u))
+    sync.run()
+    assert asked == []  # images unticked: none downloaded
+    assert store.get("schema") == f"{app.SCHEMA}:customer"
+    store.save_settings(["customer", "notes"], "en")
+    shop.pages = [[]]
+    sync.run()
+    assert shop.queries[-1]["q"] == ""  # new fields: every order is read again
+
+
+def post(url, body, headers=None):
+    req = urllib.request.Request(  # noqa: S310 - local test server
+        url,
+        data=json.dumps(body).encode() if not isinstance(body, bytes) else body,
+        method="POST",
+        headers={"Content-Type": "application/json", **(headers or {})},
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:  # noqa: S310
+        return json.loads(r.read())
+
+
+def test_server_settings(server, store):
+    url, _ = server
+    d = json.loads(get(url + "/api/settings")[2])
+    assert d["fields"] == list(app.core.FIELDS)
+    assert {"key": "customer", "scope": "read_customers"} in d["available"]
+    assert post(url + "/api/settings", {"fields": ["notes"], "lang": "fr"}) == {"fields": ["notes"], "lang": "fr"}
+    assert store.settings()["lang"] == "fr"
+    for bad in (b"not json", {"lang": "fr"}, {"fields": 3}):
+        with pytest.raises(HTTPError) as e:
+            post(url + "/api/settings", bad)
+        e.value.close()
+        assert e.value.code == 400
+
+
+@pytest.mark.parametrize("headers", [{"Host": "evil.example:8777"}, {"Origin": "https://evil.example"}])
+def test_server_refuses_other_sites(server, headers):
+    url, _ = server
+    for call in (lambda: get_with(url + "/api/orders", headers), lambda: post(url + "/api/sync", {}, headers)):
+        with pytest.raises(HTTPError) as e:
+            call()
+        e.value.close()
+        assert e.value.code == 403
+
+
+def get_with(url, headers):
+    req = urllib.request.Request(url, headers=headers)  # noqa: S310 - local test server
+    with urllib.request.urlopen(req, timeout=5) as r:  # noqa: S310
+        return r.read()
+
+
+def test_server_accepts_its_own_origin(server):
+    url, _ = server
+    port = url.rsplit(":", 1)[1]
+    assert get_with(url + "/api/status", {"Origin": f"http://127.0.0.1:{port}"})
+    assert get_with(url.replace("127.0.0.1", "localhost") + "/api/status", {})

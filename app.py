@@ -36,30 +36,15 @@ PAGE_SIZE = 25  # orders per GraphQL page, kept low so a page stays under the qu
 RESULTS = 200  # orders returned per search; the total count is sent separately
 RETRY_SECONDS = 60  # after a failed sync (no network), try again sooner
 # Bump when the query reads new fields: the next sync then re-reads every order
-# instead of only those changed since the last pass (2: line item images).
-SCHEMA = "2"
+# instead of only those changed since the last pass (2: line item images,
+# 3: fields chosen in the settings).
+SCHEMA = "3"
 # Thumbnails are stored IN the database, so they show offline too. Shopify's
 # CDN resizes them: 160 px is enough to recognise a product, about 8 KB each.
 THUMBNAIL = 160
+LANGS = ("en", "fr")
 DOWNLOADS = 8  # thumbnails downloaded in parallel
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
-
-ORDERS = """query($q: String!, $c: String) { orders(first: PAGE_SIZE, after: $c, query: $q, sortKey: UPDATED_AT) {
-  pageInfo { hasNextPage endCursor }
-  nodes { id name createdAt updatedAt cancelledAt displayFinancialStatus displayFulfillmentStatus
-    email phone note tags
-    totalPriceSet { shopMoney { amount currencyCode } }
-    customer { firstName lastName email phone }
-    shippingAddress { name company address1 address2 zip city province country phone }
-    shippingLine { title }
-    fulfillments { trackingInfo { number company url } }
-    metafields(first: 20) { nodes { namespace key value } }
-    lineItems(first: 100) { nodes { title variantTitle sku quantity currentQuantity
-      image { url(transform: { maxWidth: THUMBNAIL, maxHeight: THUMBNAIL }) }
-      customAttributes { key value }
-      lineItemGroup { id title customAttributes { key value } } } } } } }""".replace(
-    "PAGE_SIZE", str(PAGE_SIZE)
-).replace("THUMBNAIL", str(THUMBNAIL))
 
 
 # --------------------------------------------------------------------------
@@ -112,6 +97,14 @@ class Store:
 
     def image(self, url):
         return self.db.execute("select type, data from images where url=?", (url,)).fetchone()
+
+    def settings(self):
+        """Ticked field groups and interface language, as saved from the settings panel."""
+        fields = self.get("fields")
+        return {"fields": core.clean_fields(json.loads(fields) if fields else None), "lang": self.get("lang") or ""}
+
+    def save_settings(self, fields, lang):
+        self.set(fields=json.dumps(core.clean_fields(fields)), lang=lang if lang in LANGS else "")
 
     def count(self):
         return self.db.execute("select count(*) from orders").fetchone()[0]
@@ -217,11 +210,14 @@ class Sync:
         if not self.running.acquire(blocking=False):
             return "already running"
         try:
-            fresh = self.store.get("schema") != SCHEMA
+            fields = self.store.settings()["fields"]
+            version = core.schema(SCHEMA, fields)
+            query = core.build_query(fields, PAGE_SIZE, THUMBNAIL)
+            fresh = self.store.get("schema") != version
             q = "" if fresh else core.sync_filter(self.store.get("last_update"))
             start, cursor, n, latest = time.time(), None, 0, self.store.get("last_update") or ""
             while True:
-                d = self.shopify.graphql(ORDERS, {"q": q, "c": cursor})["orders"]
+                d = self.shopify.graphql(query, {"q": q, "c": cursor})["orders"]
                 self.store.save(d["nodes"])
                 latest = max([latest, *(o["updatedAt"] for o in d["nodes"])])
                 n += len(d["nodes"])
@@ -229,9 +225,10 @@ class Sync:
                 if not d["pageInfo"]["hasNextPage"]:
                     break
                 cursor = d["pageInfo"]["endCursor"]
-            self.images()
+            if "images" in fields:
+                self.images()
             self.store.set(
-                schema=SCHEMA,
+                schema=version,
                 last_update=latest,
                 last_success=datetime.now(UTC).isoformat(),
                 last_error="",
@@ -275,8 +272,24 @@ def handler(store, sync):
             self.end_headers()
             self.wfile.write(b)
 
+        def local(self):
+            """Only this computer's own page may talk to the server. The Host check
+            stops DNS rebinding (a website pointing its own name at 127.0.0.1 to read
+            the orders); the Origin check stops other sites from posting to it."""
+            port = self.server.server_port
+            allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            origin = self.headers.get("Origin")
+            return self.headers.get("Host") in allowed and (origin is None or origin.removeprefix("http://") in allowed)
+
         def do_GET(self):
+            if not self.local():
+                return self.send({"error": "forbidden"}, code=403)
             u = urlparse(self.path)
+            if u.path == "/api/settings":
+                return self.send(
+                    store.settings()
+                    | {"available": [{"key": k, "scope": v.get("scope")} for k, v in core.FIELDS.items()]}
+                )
             if u.path == "/api/orders":
                 orders, total = store.search(parse_qs(u.query).get("q", [""])[0])
                 return self.send({"orders": orders, "total": total})
@@ -297,6 +310,18 @@ def handler(store, sync):
             return self.send({"error": "not found"}, code=404)
 
         def do_POST(self):
+            if not self.local():
+                return self.send({"error": "forbidden"}, code=403)
+            if self.path == "/api/settings":
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                    fields, lang = list(body["fields"]), str(body.get("lang", ""))
+                except (ValueError, KeyError, TypeError):
+                    return self.send({"error": "bad request"}, code=400)
+                store.save_settings(fields, lang)
+                # New fields: the sync re-reads every order with the new query.
+                threading.Thread(target=sync.run, daemon=True).start()
+                return self.send(store.settings())
             if self.path == "/api/sync":
                 threading.Thread(target=sync.run, daemon=True).start()
                 return self.send({"ok": True})

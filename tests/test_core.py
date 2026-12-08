@@ -191,7 +191,7 @@ def test_search_text():
         cancelledAt="x",
     )
     t = core.search_text(o, core.view(o))
-    assert t.endswith(" refunded fulfilled shipped cancelled")
+    assert t.endswith(" refunded remboursee fulfilled shipped expediee traitee cancelled annulee")
     for word in (
         "brake pads",
         "front",
@@ -291,3 +291,44 @@ def test_check_config_messages():
         "SHOPIFY_STORE must look like your-store.myshopify.com",
         "set SHOPIFY_ACCESS_TOKEN, or SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET",
     ]
+
+
+def test_clean_fields():
+    assert core.clean_fields(None) == list(core.FIELDS)
+    assert core.clean_fields([]) == []
+    assert core.clean_fields(["images", "nope", "customer"]) == ["customer", "images"]
+
+
+def test_build_query_only_ticked_groups():
+    q = core.build_query(["customer", "images"], page=7, thumb=99)
+    assert "orders(first: 7, after: $c" in q
+    assert "customer { firstName lastName email phone }" in q
+    assert "image { url(transform: { maxWidth: 99, maxHeight: 99 }) }" in q
+    for absent in ("shippingAddress", "metafields", "customAttributes", "totalPriceSet", "note", "fulfillments"):
+        assert absent not in q, absent
+    assert "ORDER" not in q and "LINE" not in q and "PAGE" not in q and "THUMB" not in q
+    q = core.build_query([])
+    assert "orders(first: 25," in q
+    assert "currentQuantity  } }" in q  # nothing optional on the lines
+    assert "displayFulfillmentStatus \n" in q  # nothing optional on the order
+    assert "maxWidth" not in core.build_query(["customer"])
+
+
+def test_build_query_default_thumb():
+    assert "maxWidth: 160, maxHeight: 160" in core.build_query(["images"])
+
+
+def test_every_field_group_is_used():
+    q = core.build_query(list(core.FIELDS))
+    for f in core.FIELDS.values():
+        assert f.get("order", f.get("line")).split()[0] in q
+
+
+def test_schema():
+    assert core.schema("3", ["customer", "images"]) == "3:customer,images"
+    assert core.schema("3", []) == "3:"
+
+
+def test_build_query_joins_groups_with_a_space():
+    q = core.build_query(["prices", "notes"])
+    assert "displayFulfillmentStatus totalPriceSet { shopMoney { amount currencyCode } } note tags\n" in q

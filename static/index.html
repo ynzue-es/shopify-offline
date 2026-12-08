@@ -13,12 +13,16 @@
   <input id="q" type="search" placeholder="Search anything: order #, customer, product, SKU, city, property…  (-word excludes)"
          autofocus autocomplete="off" aria-label="Search orders">
   <div id="status" role="status"><span class="dot"></span><span id="status-text">…</span>
-    <button id="sync" type="button">Sync</button></div>
+    <button id="sync" type="button">Sync</button>
+    <button id="open-settings" type="button" class="icon" title="Settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.3 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+    </button></div>
 </header>
 <main>
   <section id="list" class="card" aria-label="Orders"><div id="count"></div><table><tbody id="rows"></tbody></table></section>
   <section id="detail" class="card" aria-live="polite"><div class="empty">Select an order.</div></section>
 </main>
+<dialog id="settings"><form id="settings-form" method="dialog"></form></dialog>
 <script src="/app.js"></script>
 </body>
 </html>

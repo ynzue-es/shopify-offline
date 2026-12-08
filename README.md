@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/banner.svg" alt="Shopify Offline" width="100%"></p>
 
+<p align="center"><b>English</b> · <a href="README.fr.md">Français</a></p>
+
 **Shopify Offline** keeps a copy of your Shopify orders on your own computer, so you can still search and read them
 where the network is bad or missing: a workshop, a garage, a warehouse, a market stall, a basement packing room.
 
@@ -20,6 +22,11 @@ It only **reads** your store: it never changes an order.
   tells you how old the copy is.
 - **Automatic sync**, every 5 minutes by default. Only what changed since the last sync is downloaded, and a failed
   attempt is retried every minute until the network comes back. The **Sync** button syncs right away.
+- **You choose what is kept.** A settings panel (the gear) lists what can be downloaded: customer, address,
+  totals, shipping and tracking, notes and tags, metafields, item properties, thumbnails. Untick what you don't need
+  and it is never downloaded.
+- **English or French**, picked from your browser and changeable in the settings.
+- **Product thumbnails**, small (160 px) and stored in the copy, so you recognise an item at a glance, offline too.
 - **Nothing to host.** A small Python program and a web page at `http://127.0.0.1:8777`, visible from your computer only.
 
 ## Quick start
@@ -71,7 +78,8 @@ instead of the token (`SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`). The app ren
 
 ## Settings
 
-All optional, in `.env`:
+What to download and the language are set in the app (the gear, top right). Saving re-reads every order with
+your choice. The rest is optional, in `.env`:
 
 | Setting | Default | |
 |---|---|---|
@@ -82,14 +90,15 @@ All optional, in `.env`:
 ## Privacy and security
 
 - Your orders stay on your computer, in `orders.db`. Nothing is sent anywhere except to Shopify's own API.
-- The page only listens on `127.0.0.1`: other devices on the network can't open it.
+- The page only listens on `127.0.0.1`: other devices on the network can't open it. It also refuses requests made
+  from other websites, so a page open in your browser can't read your orders through it.
 - `.env` (your key) and `orders.db` (your customers' data) are git-ignored, so they can't end up on GitHub.
 - The key only needs read scopes. Keep the computer locked: the copy holds your customers' names and addresses.
 
 ## Limits
 
 - Read-only on purpose: fulfilling, editing or refunding stays in Shopify.
-- Product images are not stored, to keep the copy small.
+- Only a small thumbnail per product is stored, not the full-size pictures.
 - Up to 100 line items and 20 metafields per order are copied.
 
 ## Development

@@ -25,6 +25,10 @@ PNG = bytes.fromhex(
 PACK = {"id": "g1", "title": "Service pack", "customAttributes": [{"key": "Colour", "value": "Matte black"}]}
 
 
+class Site(str):
+    """The page's URL, carrying the store so a test can check what was saved."""
+
+
 @pytest.fixture
 def site():
     store = app.Store(":memory:")
@@ -58,7 +62,9 @@ def site():
     sync = app.Sync(store, FakeShopify(error=requests.ConnectionError("no network")))
     srv = app.server(store, sync, 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{srv.server_port}"
+    url = Site(f"http://127.0.0.1:{srv.server_port}")
+    url.store = store
+    yield url
     srv.shutdown()
     srv.server_close()
     store.db.close()
@@ -69,7 +75,7 @@ def page():
     with playwright.sync_playwright() as p:
         name = os.environ.get("E2E_BROWSER", "chrome")
         browser = p.chromium.launch(channel=None if name == "chromium" else name)
-        yield browser.new_page()
+        yield browser.new_page(locale="en-US")
         browser.close()
 
 
@@ -116,3 +122,39 @@ def test_sync_without_network_says_offline(site, page):
     expect(page.locator("#status")).to_have_class("offline")
     expect(page.locator("#status-text")).to_have_text("Offline · copy from never · 3 orders")
     expect(page.locator("#count")).to_have_text("3 orders")  # the copy is still there
+
+
+def test_settings_language_and_fields(site, page):
+    expect = playwright.expect
+    page.goto(site)
+    expect(page.locator("#count")).to_have_text("3 orders")
+    page.click("#open-settings")
+    dialog = page.locator("#settings")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator("input[name=field]")).to_have_count(8)
+    page.select_option("select[name=lang]", "fr")
+    dialog.locator("input[value=images]").uncheck()
+    dialog.locator("input[value=metafields]").uncheck()
+    dialog.locator("button[type=submit]").click()
+    expect(dialog).to_be_hidden()
+    expect(page.locator("#count")).to_have_text("3 commandes")
+    expect(page.locator("#sync")).to_have_text("Synchroniser")
+    assert "images" not in site.store.settings()["fields"]
+    assert "metafields" not in site.store.settings()["fields"]
+    assert site.store.settings()["lang"] == "fr"
+    page.reload()  # the choice is remembered
+    expect(page.locator("#count")).to_have_text("3 commandes")
+    page.click("#open-settings")
+    expect(dialog.locator("input[value=images]")).not_to_be_checked()
+    expect(dialog.locator("input[value=customer]")).to_be_checked()
+
+
+def test_french_browser_gets_french(site):
+    with playwright.sync_playwright() as p:
+        name = os.environ.get("E2E_BROWSER", "chrome")
+        browser = p.chromium.launch(channel=None if name == "chromium" else name)
+        page = browser.new_page(locale="fr-FR")
+        page.goto(site)
+        playwright.expect(page.locator("#count")).to_have_text("3 commandes")
+        playwright.expect(page.locator("#status-text")).to_have_text("À jour jamais · 3 commandes")
+        browser.close()

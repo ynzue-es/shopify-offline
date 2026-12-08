@@ -5,53 +5,102 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 // Escapes first, then turns URLs into links: a value can never inject markup.
 const linkify = (s) => esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 
-const PAYMENT = {
-  PAID: ["Paid", "b-green"], PENDING: ["Pending", "b-yellow"], AUTHORIZED: ["Authorized", "b-yellow"],
-  REFUNDED: ["Refunded", "b-red"], PARTIALLY_REFUNDED: ["Partially refunded", "b-yellow"],
-  PARTIALLY_PAID: ["Partially paid", "b-yellow"], VOIDED: ["Voided", "b-red"],
+// ---------------------------------------------------------------- languages
+const STRINGS = {
+  en: {
+    search: "Search anything: order #, customer, product, SKU, city, property…  (-word excludes)",
+    sync: "Sync", settings: "Settings", select: "Select an order.", none: "No order matches.",
+    orders: (n) => `${n} order${n === 1 ? "" : "s"}`, showing: (n) => ` (showing ${n})`,
+    items: (n) => `${n} item${n === 1 ? "" : "s"}`,
+    synced: (a, n) => `Synced ${a} · ${n} orders`, syncing: (p) => `Syncing… ${p}`,
+    offline: (a, n) => `Offline · copy from ${a} · ${n} orders`, stopped: "Local server stopped",
+    never: "never", now: "just now", min: (m) => `${m} min ago`, hours: (h) => `${h} h ago`,
+    cancelled: "Cancelled", removed: "Removed", noItems: "No items.",
+    hItems: "Items", hCustomer: "Customer", hMeta: "Metafields",
+    name: "Name", email: "Email", phone: "Phone", shipTo: "Ship to", shipping: "Shipping", tracking: "Tracking", note: "Note",
+    PAID: "Paid", PENDING: "Pending", AUTHORIZED: "Authorized", REFUNDED: "Refunded", PARTIALLY_REFUNDED: "Partially refunded",
+    PARTIALLY_PAID: "Partially paid", VOIDED: "Voided", FULFILLED: "Fulfilled", UNFULFILLED: "Unfulfilled",
+    PARTIALLY_FULFILLED: "Partially fulfilled",
+    language: "Language", fieldsTitle: "What to keep offline",
+    fieldsHelp: "Unticked data is never downloaded. Saving re-reads every order with your choice.",
+    scope: (s) => `needs the ${s} scope`, save: "Save and sync", cancel: "Cancel",
+    f_customer: "Customer: name, email, phone", f_address: "Shipping address", f_prices: "Order total",
+    f_shipping: "Shipping method and tracking numbers", f_notes: "Notes and tags", f_metafields: "Order metafields",
+    f_properties: "Item properties and bundles (engraving, colour, add-ons…)", f_images: "Product thumbnails",
+  },
+  fr: {
+    search: "Tout chercher : n° de commande, client, produit, SKU, ville, propriété…  (-mot pour exclure)",
+    sync: "Synchroniser", settings: "Réglages", select: "Choisis une commande.", none: "Aucune commande ne correspond.",
+    orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, showing: (n) => ` (${n} affichées)`,
+    items: (n) => `${n} article${n > 1 ? "s" : ""}`,
+    synced: (a, n) => `À jour ${a} · ${n} commandes`, syncing: (p) => `Synchronisation… ${p}`,
+    offline: (a, n) => `Hors ligne · copie ${a} · ${n} commandes`, stopped: "Serveur local arrêté",
+    never: "jamais", now: "à l'instant", min: (m) => `il y a ${m} min`, hours: (h) => `il y a ${h} h`,
+    cancelled: "Annulée", removed: "Retiré", noItems: "Aucun article.",
+    hItems: "Articles", hCustomer: "Client", hMeta: "Metafields",
+    name: "Nom", email: "E-mail", phone: "Téléphone", shipTo: "Livraison", shipping: "Transport", tracking: "Suivi", note: "Note",
+    PAID: "Payée", PENDING: "En attente", AUTHORIZED: "Autorisée", REFUNDED: "Remboursée", PARTIALLY_REFUNDED: "Remb. partiel",
+    PARTIALLY_PAID: "Payée en partie", VOIDED: "Annulée", FULFILLED: "Traitée", UNFULFILLED: "Non traitée",
+    PARTIALLY_FULFILLED: "Traitée en partie",
+    language: "Langue", fieldsTitle: "Ce qu'on garde hors ligne",
+    fieldsHelp: "Ce qui est décoché n'est jamais téléchargé. Enregistrer relit toutes les commandes avec ton choix.",
+    scope: (s) => `demande l'accès ${s}`, save: "Enregistrer et synchroniser", cancel: "Annuler",
+    f_customer: "Client : nom, e-mail, téléphone", f_address: "Adresse de livraison", f_prices: "Montant de la commande",
+    f_shipping: "Transport et numéros de suivi", f_notes: "Notes et tags", f_metafields: "Metafields de la commande",
+    f_properties: "Propriétés des articles et lots (gravure, couleur, options…)", f_images: "Vignettes des produits",
+  },
 };
-const FULFILLMENT = {
-  FULFILLED: ["Fulfilled", "b-green"], UNFULFILLED: ["Unfulfilled", "b-yellow"],
-  PARTIALLY_FULFILLED: ["Partially fulfilled", "b-yellow"],
+const COLOURS = {
+  PAID: "b-green", FULFILLED: "b-green", REFUNDED: "b-red", VOIDED: "b-red",
+  PENDING: "b-yellow", AUTHORIZED: "b-yellow", PARTIALLY_REFUNDED: "b-yellow", PARTIALLY_PAID: "b-yellow",
+  UNFULFILLED: "b-yellow", PARTIALLY_FULFILLED: "b-yellow",
+};
+
+let lang = navigator.language.startsWith("fr") ? "fr" : "en";
+const t = (key, ...args) => {
+  const s = STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
+  return typeof s === "function" ? s(...args) : s;
 };
 
 let orders = [];
 let selected = null;
 let timer;
 let wasRunning = false;
+let settings = null;
 
 const badge = (text, cls = "") => `<span class="badge ${cls}">${esc(text)}</span>`;
-const statusBadge = (table, key) => badge(...(table[key] || [key || "?", ""]));
-const fmtDate = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
-const money = (t) => (t && t.amount ? Number(t.amount).toLocaleString(undefined, { style: "currency", currency: t.currencyCode || "USD" }) : "");
+const statusBadge = (key) => badge(key ? t(key) : "?", COLOURS[key] || "");
+const fmtDate = (iso) => new Date(iso).toLocaleString(lang, { dateStyle: "short", timeStyle: "short" });
+const money = (m) => (m && m.amount ? Number(m.amount).toLocaleString(lang, { style: "currency", currency: m.currencyCode || "USD" }) : "");
 // Thumbnails come from the local copy (/api/image), so they show offline too.
 const thumb = (url, cls = "thumb") => (url ? `<img class="${cls}" src="/api/image?u=${encodeURIComponent(url)}" alt="" loading="lazy">` : `<span class="${cls}"></span>`);
 const propChips = (props) => Object.entries(props).map(([k, v]) => `<span class="prop"><b>${esc(k)}</b> ${linkify(v)}</span>`).join("");
 
+// ---------------------------------------------------------------- orders
 function summary(o) {
   const live = o.items.filter((i) => !i.removed);
   const n = live.reduce((s, i) => s + i.qty, 0);
-  return badge(`${n} item${n === 1 ? "" : "s"}`) + live.flatMap((i) => i.components.map((c) => c.title))
-    .filter((t, k, all) => all.indexOf(t) === k).slice(0, 4).map((t) => badge(t, "b-blue")).join("");
+  return badge(t("items", n)) + live.flatMap((i) => i.components.map((c) => c.title))
+    .filter((x, k, all) => all.indexOf(x) === k).slice(0, 4).map((x) => badge(x, "b-blue")).join("");
 }
 
 function renderList() {
   $("#rows").innerHTML = orders.map((o, i) => `
     <tr data-i="${i}" class="${selected === o.id ? "selected" : ""}">
-      <td class="pic">${thumb((o.items.find((i) => i.image) || {}).image)}</td>
+      <td class="pic">${thumb((o.items.find((x) => x.image) || {}).image)}</td>
       <td><div class="num">${esc(o.name)}</div><div class="small">${fmtDate(o.date)}</div></td>
       <td><div>${esc(o.customer)}</div><div class="small">${esc(o.address.city || "")}</div></td>
       <td>${summary(o)}</td>
       <td style="text-align:right;white-space:nowrap"><div>${money(o.total)}</div>
-        ${o.cancelled ? badge("Cancelled", "b-red") : statusBadge(PAYMENT, o.payment)}</td>
-    </tr>`).join("") || `<tr><td class="empty">No order matches.</td></tr>`;
+        ${o.cancelled ? badge(t("cancelled"), "b-red") : statusBadge(o.payment)}</td>
+    </tr>`).join("") || `<tr><td class="empty">${esc(t("none"))}</td></tr>`;
 }
 
 function renderItem(i) {
   return `<div class="item ${i.removed ? "removed" : ""}">${thumb(i.image, "thumb big")}<div class="body">
     <div class="t">${esc(i.title)}${i.qty > 1 ? ` <span class="small">×${i.qty}</span>` : ""}</div>
     <div>${i.variant ? badge(i.variant) : ""}${i.sku ? `<span class="small">SKU ${esc(i.sku)}</span>` : ""}
-      ${i.removed ? badge("Removed", "b-red") : ""}</div>
+      ${i.removed ? badge(t("removed"), "b-red") : ""}</div>
     ${i.components.map((c) => badge(`+ ${c.title}${c.variant ? ` (${c.variant})` : ""}`, "b-blue")).join("")}
     <div>${propChips(i.props)}</div>
   </div></div>`;
@@ -63,24 +112,24 @@ function renderDetail(o) {
   const a = o.address || {};
   const address = [a.name, a.company, a.address1, a.address2, [a.zip, a.city].filter(Boolean).join(" "), a.province, a.country]
     .filter(Boolean).map(esc).join("<br>");
-  const tracking = o.tracking.map((t) => (t.url ? `<a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.number)}</a>` : esc(t.number))).join(", ");
+  const tracking = o.tracking.map((x) => (x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.number)}</a>` : esc(x.number))).join(", ");
   $("#detail").innerHTML = `
     <h2>${esc(o.name)}</h2>
-    <div class="small">${fmtDate(o.date)} · ${money(o.total)}</div>
-    <div style="margin-top:6px">${o.cancelled ? badge("Cancelled", "b-red") : ""}
-      ${statusBadge(PAYMENT, o.payment)} ${statusBadge(FULFILLMENT, o.fulfillment)} ${o.tags.map((t) => badge(t)).join("")}</div>
-    <h3>Items</h3>${o.items.map(renderItem).join("") || `<div class="small">No items.</div>`}
-    <h3>Customer</h3>
+    <div class="small">${fmtDate(o.date)}${o.total.amount ? ` · ${money(o.total)}` : ""}</div>
+    <div style="margin-top:6px">${o.cancelled ? badge(t("cancelled"), "b-red") : ""}
+      ${statusBadge(o.payment)} ${statusBadge(o.fulfillment)} ${o.tags.map((x) => badge(x)).join("")}</div>
+    <h3>${esc(t("hItems"))}</h3>${o.items.map(renderItem).join("") || `<div class="small">${esc(t("noItems"))}</div>`}
+    <h3>${esc(t("hCustomer"))}</h3>
     <div class="grid">
-      <div>Name</div><div>${esc(o.customer) || "–"}</div>
-      <div>Email</div><div>${o.email ? `<a href="mailto:${esc(o.email)}">${esc(o.email)}</a>` : "–"}</div>
-      <div>Phone</div><div>${esc(o.phone || "–")}</div>
-      <div>Ship to</div><div>${address || "–"}</div>
-      <div>Shipping</div><div>${esc(o.shipping || "–")}</div>
-      ${tracking ? `<div>Tracking</div><div>${tracking}</div>` : ""}
-      ${o.note ? `<div>Note</div><div>${esc(o.note)}</div>` : ""}
+      <div>${esc(t("name"))}</div><div>${esc(o.customer) || "–"}</div>
+      <div>${esc(t("email"))}</div><div>${o.email ? `<a href="mailto:${esc(o.email)}">${esc(o.email)}</a>` : "–"}</div>
+      <div>${esc(t("phone"))}</div><div>${esc(o.phone || "–")}</div>
+      <div>${esc(t("shipTo"))}</div><div>${address || "–"}</div>
+      <div>${esc(t("shipping"))}</div><div>${esc(o.shipping || "–")}</div>
+      ${tracking ? `<div>${esc(t("tracking"))}</div><div>${tracking}</div>` : ""}
+      ${o.note ? `<div>${esc(t("note"))}</div><div>${esc(o.note)}</div>` : ""}
     </div>
-    ${o.metafields.length ? `<h3>Metafields</h3><div class="grid">${o.metafields
+    ${o.metafields.length ? `<h3>${esc(t("hMeta"))}</h3><div class="grid">${o.metafields
       .map((m) => `<div>${esc(m.key)}</div><div class="meta">${linkify(m.value)}</div>`).join("")}</div>` : ""}`;
 }
 
@@ -88,18 +137,20 @@ async function search() {
   const q = $("#q").value;
   const r = await fetch(`/api/orders?q=${encodeURIComponent(q)}`).then((res) => res.json());
   orders = r.orders;
-  $("#count").textContent = `${r.total} order${r.total === 1 ? "" : "s"}${r.total > orders.length ? ` (showing ${orders.length})` : ""}`;
+  $("#count").textContent = t("orders", r.total) + (r.total > orders.length ? t("showing", orders.length) : "");
   renderList();
   const typed = q.replace(/\D/g, "");
   if (orders.length === 1 || (orders[0] && /^\s*#?\d+\s*$/.test(q) && String(orders[0].number) === typed)) renderDetail(orders[0]);
+  else if (!orders.some((o) => o.id === selected)) $("#detail").innerHTML = `<div class="empty">${esc(t("select"))}</div>`;
 }
 
+// ---------------------------------------------------------------- sync status
 const ago = (iso) => {
-  if (!iso || iso === "None") return "never";
+  if (!iso || iso === "None") return t("never");
   const m = Math.round((Date.now() - new Date(iso)) / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
-  return m < 1440 ? `${Math.round(m / 60)} h ago` : fmtDate(iso);
+  if (m < 1) return t("now");
+  if (m < 60) return t("min", m);
+  return m < 1440 ? t("hours", Math.round(m / 60)) : fmtDate(iso);
 };
 
 async function refreshStatus() {
@@ -107,13 +158,13 @@ async function refreshStatus() {
     const s = await fetch("/api/status").then((res) => res.json());
     const failed = s.last_error && s.last_error !== "None";
     let cls = "ok";
-    let text = `Synced ${ago(s.last_success)} · ${s.orders} orders`;
+    let text = t("synced", ago(s.last_success), s.orders);
     if (s.running) {
       cls = "running";
-      text = `Syncing… ${s.progress && s.progress !== "None" ? s.progress : ""}`;
+      text = t("syncing", s.progress && s.progress !== "None" ? s.progress : "");
     } else if (failed) {
       cls = "offline";
-      text = `Offline · copy from ${ago(s.last_success)} · ${s.orders} orders`;
+      text = t("offline", ago(s.last_success), s.orders);
     }
     $("#status").className = cls;
     $("#status-text").textContent = text;
@@ -123,10 +174,59 @@ async function refreshStatus() {
     wasRunning = s.running;
   } catch {
     $("#status").className = "offline";
-    $("#status-text").textContent = "Local server stopped";
+    $("#status-text").textContent = t("stopped");
   }
 }
 
+// ---------------------------------------------------------------- settings
+function applyLanguage() {
+  document.documentElement.lang = lang;
+  $("#q").placeholder = t("search");
+  $("#q").setAttribute("aria-label", t("search"));
+  $("#sync").textContent = t("sync");
+  $("#open-settings").title = t("settings");
+  $("#open-settings").setAttribute("aria-label", t("settings"));
+}
+
+function renderSettings() {
+  $("#settings-form").innerHTML = `
+    <h2>${esc(t("settings"))}</h2>
+    <label class="row">${esc(t("language"))}
+      <select name="lang"><option value="fr"${lang === "fr" ? " selected" : ""}>Français</option>
+        <option value="en"${lang === "en" ? " selected" : ""}>English</option></select></label>
+    <h3>${esc(t("fieldsTitle"))}</h3>
+    <p class="small">${esc(t("fieldsHelp"))}</p>
+    ${settings.available.map((f) => `<label class="check"><input type="checkbox" name="field" value="${esc(f.key)}"
+      ${settings.fields.includes(f.key) ? "checked" : ""}> <span>${esc(t(`f_${f.key}`))}
+      ${f.scope ? `<span class="small">· ${esc(t("scope", f.scope))}</span>` : ""}</span></label>`).join("")}
+    <div class="actions"><button type="button" class="secondary" id="settings-cancel">${esc(t("cancel"))}</button>
+      <button type="submit">${esc(t("save"))}</button></div>`;
+  $("#settings-cancel").addEventListener("click", () => $("#settings").close());
+}
+
+async function loadSettings() {
+  settings = await fetch("/api/settings").then((res) => res.json());
+  if (settings.lang) lang = settings.lang;
+  applyLanguage();
+}
+
+$("#open-settings").addEventListener("click", () => {
+  renderSettings();
+  $("#settings").showModal();
+});
+$("#settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const body = { fields: form.getAll("field"), lang: form.get("lang") };
+  settings = { ...settings, ...(await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((res) => res.json())) };
+  lang = settings.lang || lang;
+  $("#settings").close();
+  applyLanguage();
+  search();
+  refreshStatus();
+});
+
+// ---------------------------------------------------------------- events
 $("#q").addEventListener("input", () => {
   clearTimeout(timer);
   timer = setTimeout(search, 120);
@@ -140,11 +240,14 @@ $("#sync").addEventListener("click", async () => {
   refreshStatus();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "/" && document.activeElement !== $("#q")) {
+  if (e.key === "/" && document.activeElement !== $("#q") && !$("#settings").open) {
     e.preventDefault();
     $("#q").focus();
   }
 });
-search();
-refreshStatus();
-setInterval(refreshStatus, 3000);
+
+loadSettings().then(() => {
+  search();
+  refreshStatus();
+  setInterval(refreshStatus, 3000);
+});
