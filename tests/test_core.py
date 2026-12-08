@@ -355,3 +355,123 @@ def test_build_query_joins_groups_with_a_space():
 )
 def test_page_number(raw, total, page):
     assert core.page_number(raw, total, 50) == page
+
+
+# ------------------------------------------------------------------ filters
+def test_facets():
+    o = order(
+        [
+            line("Poster", "30x40", attrs=[("Colour", "Black"), ("_hidden", "x"), ("Empty", "")]),
+            line("Poster", "30x40", attrs=[("Engraving", "a" * 61), ("Cover", "https://cdn/x.png")]),
+            line("Gone", "50x70", qty=0, attrs=[("Colour", "White")]),
+            line("Pack", "Full", group=BUNDLE),
+            line("Oil", group=BUNDLE),
+            line("Card", attrs=[("Message", "a" * 60)]),
+        ]
+    )
+    assert core.facets(o) == [
+        ("", "30x40"),
+        ("", "Full"),
+        ("Colour", "Black"),
+        ("Colour", "Matte black"),
+        ("Message", "a" * 60),
+    ]
+
+
+def test_facets_skip_removed_bundle_components():
+    o = order(
+        [
+            line("Pack", "Full", group=BUNDLE),
+            line("Oil", "1 l", qty=0, group=BUNDLE),
+            line("Chain", "Gold", group=BUNDLE),
+        ]
+    )
+    assert core.facets(o) == [("", "Full"), ("", "Gold"), ("Colour", "Matte black")]
+
+
+def test_read_aliases():
+    text = "Black: Noir , Schwarz,\nno colon here\n: orphan\nCouleur:\n  Size : Taille"
+    assert core.read_aliases(text) == {
+        "black": "Black",
+        "noir": "Black",
+        "schwarz": "Black",
+        "couleur": "Couleur",
+        "size": "Size",
+        "taille": "Size",
+    }
+    assert core.read_aliases("") == {}
+    assert core.read_aliases("Time: 10:30") == {"time": "Time", "10:30": "Time"}
+    assert core.read_aliases("Weiß: Blänc")["blanc"] == "Weiß"
+
+
+def test_canonical():
+    aliases = core.read_aliases("Black: Noir")
+    assert core.canonical(" NOIR ", aliases) == "Black"
+    assert core.canonical("Blanc", aliases) == "Blanc"
+
+
+ROWS = [
+    ("o1", "", "30x40"),
+    ("o2", "", "30x40"),
+    ("o3", "", "50x70"),
+    ("o1", "Couleur", "Noir"),
+    ("o2", "Colour", "Black"),
+    ("o3", "Colour", "White"),
+    ("o3", "Engraving", "Happy birthday"),
+    ("o3", "Size", "S"),
+    ("o4", "Size", "S"),
+    ("o4", "Size", "S"),
+    ("o5", "Size", "M"),
+    ("o6", "Size", "M"),
+    ("o7", "Size", "M"),
+]
+
+
+def test_filter_list():
+    aliases = core.read_aliases("Couleur: Colour\nNoir: Black\nVariant: ")
+    assert core.filter_list(ROWS, aliases) == [
+        {"name": "", "values": [{"value": "30x40", "count": 2}, {"value": "50x70", "count": 1}]},
+        {"name": "Couleur", "values": [{"value": "Noir", "count": 2}]},
+        {"name": "Size", "values": [{"value": "M", "count": 3}, {"value": "S", "count": 2}]},
+    ]
+
+
+def test_filter_list_minimum_and_ties():
+    rows = [("o1", "b", "y"), ("o2", "b", "x"), ("o3", "a", "z"), ("o3", "B2", "q")]
+    assert core.filter_list(rows, {}, minimum=1) == [
+        {"name": "a", "values": [{"value": "z", "count": 1}]},
+        {"name": "b", "values": [{"value": "x", "count": 1}, {"value": "y", "count": 1}]},
+        {"name": "B2", "values": [{"value": "q", "count": 1}]},
+    ]
+    assert core.filter_list(rows, {}) == []
+
+
+def test_filter_list_variant_name_is_never_renamed():
+    assert core.filter_list([("o1", "", "S")], {"": "Taille"}) == [{"name": "", "values": [{"value": "S", "count": 1}]}]
+
+
+@pytest.mark.parametrize(
+    ("raw", "pairs"),
+    [
+        ('[["", "30x40"], ["Colour", 1]]', [("", "30x40"), ("Colour", "1")]),
+        ("[]", []),
+        ("not json", []),
+        ('[["only one"]]', []),
+        ("[1]", []),
+        (None, []),
+    ],
+)
+def test_parse_filters(raw, pairs):
+    assert core.parse_filters(raw) == pairs
+
+
+def test_filter_groups():
+    stored = [("", "30x40"), ("", "50x70"), ("Couleur", "Noir"), ("Colour", "Black"), ("Colour", "White")]
+    aliases = core.read_aliases("Couleur: Colour\nNoir: Black\n: x")
+    chosen = [("", "30x40"), ("", "50x70"), ("Couleur", "Noir"), ("Size", "XL")]
+    assert core.filter_groups(chosen, stored, aliases) == [
+        [("", "30x40"), ("", "50x70")],
+        [("Couleur", "Noir"), ("Colour", "Black")],
+        [],
+    ]
+    assert core.filter_groups([("Taille", "30x40")], stored, {"": "Taille"}) == [[]]

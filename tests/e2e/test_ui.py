@@ -132,6 +132,7 @@ def test_settings_language_and_fields(site, page):
     dialog = page.locator("#settings")
     expect(dialog).to_be_visible()
     expect(dialog.locator("input[name=field]")).to_have_count(8)
+    expect(dialog.locator("textarea[name=aliases]")).to_be_visible()
     page.select_option("select[name=lang]", "fr")
     dialog.locator("input[value=images]").uncheck()
     dialog.locator("input[value=metafields]").uncheck()
@@ -178,3 +179,35 @@ def test_pagination(site, page):
     page.fill("#q", "porto")  # a new search starts again at page 1
     expect(page.locator("#count")).to_have_text("1 order")
     expect(page.locator("#pager")).to_be_hidden()
+
+
+def test_filters(site, page):
+    expect = playwright.expect
+    site.store.save(
+        [
+            order([line("Poster", "30x40", attrs=[("Couleur", "Noir")])], id="f1", name="#3001"),
+            order([line("Poster", "30x40", attrs=[("Colour", "Black")])], id="f2", name="#3002"),
+            order([line("Poster", "40x50", attrs=[("Couleur", "Noir")])], id="f3", name="#3003"),
+        ]
+    )
+    site.store.save_settings(list(app.core.FIELDS), "", "Couleur: Colour\nNoir: Black")
+    page.goto(site)
+    expect(page.locator("#count")).to_have_text("6 orders")
+    size = page.locator("#filters details", has_text="Variant")
+    size.locator("summary").click()
+    size.get_by_label("30x40").check()
+    expect(page.locator("#count")).to_have_text("2 orders")
+    expect(page.locator("#filters details.on summary")).to_have_text("Variant: 30x40")
+    size.get_by_label("40x50").check()  # same filter: either size
+    expect(page.locator("#count")).to_have_text("3 orders")
+    colour = page.locator("#filters details", has_text="Couleur")
+    colour.locator("summary").click()
+    expect(size).not_to_have_attribute("open", "")  # one menu open at a time
+    colour.get_by_label("Noir").check()  # another filter: both at once, Black grouped under Noir
+    expect(page.locator("#count")).to_have_text("3 orders")
+    page.fill("#q", "3003")
+    expect(page.locator("#count")).to_have_text("1 order")
+    page.fill("#q", "")
+    page.click("#clear")
+    expect(page.locator("#count")).to_have_text("6 orders")
+    expect(page.locator("#filters details.on")).to_have_count(0)

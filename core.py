@@ -4,6 +4,7 @@ No network and no database here, so everything is covered by pytest and
 validated by mutation testing (`make mutation`, 100 % of mutants killed).
 """
 
+import json
 import re
 import unicodedata
 from datetime import datetime, timedelta
@@ -146,6 +147,96 @@ def view(o):
         ],
         "items": items,
     }
+
+
+# Filters: the facet name of a line's variant. Property names come from the
+# store, so the variant gets an empty name the page translates ("Variant").
+VARIANT = ""
+# A property longer than this, or holding a link, is free text (an engraving, a
+# message, a file), not something to filter on.
+FILTER_MAX_LENGTH = 60
+
+
+def facets(o):
+    """(name, value) pairs an order can be filtered on: the variant of each line
+    still in the order, and its short properties (size, colour, add-on…).
+    Nothing is decided per store: the filters are whatever the orders carry."""
+    out = set()
+    for i in view(o)["items"]:
+        for x in [i, *i["components"]]:
+            if x["removed"]:
+                continue
+            if x["variant"]:
+                out.add((VARIANT, x["variant"]))
+            for k, v in x["props"].items():
+                if v and not k.startswith("_") and len(v) <= FILTER_MAX_LENGTH and "://" not in v:
+                    out.add((k, v))
+    return sorted(out)
+
+
+def read_aliases(text):
+    """Grouping lines from the settings, "Label: alias, alias" -> {alias: label}.
+
+    Customers write properties in their own language: "Colour: Black" and
+    "Couleur: Noir" are the same filter only if the user says so. One table
+    serves names and values alike; the label is an alias of itself."""
+    out = {}
+    for row in text.splitlines():
+        label, sep, rest = row.partition(":")
+        label = label.strip()
+        if sep and label:
+            for a in [label, *rest.split(",")]:
+                if a.strip():
+                    out[norm(a).strip()] = label
+    return out
+
+
+def canonical(s, aliases):
+    """The label a name or a value is shown and filtered under."""
+    return aliases.get(norm(s).strip(), s)
+
+
+def filter_list(rows, aliases, minimum=2):
+    """Facet rows (order id, name, value) -> the filters the page offers.
+
+    A property value seen in fewer than `minimum` orders is dropped: it is text
+    typed once, not a choice. Variants always stay, a size sold once included.
+    The variant comes first, then names alphabetically; values by popularity."""
+    orders = {}
+    for oid, name, value in rows:
+        key = (name if name == VARIANT else canonical(name, aliases), canonical(value, aliases))
+        orders.setdefault(key, set()).add(oid)
+    out = {}
+    for (name, value), ids in orders.items():
+        if name == VARIANT or len(ids) >= minimum:
+            out.setdefault(name, []).append({"value": value, "count": len(ids)})
+    return [
+        {"name": n, "values": sorted(out[n], key=lambda v: (-v["count"], v["value"]))}
+        for n in sorted(out, key=lambda n: (n != VARIANT, norm(n)))
+    ]
+
+
+def parse_filters(raw):
+    """The `f` URL parameter (JSON [[name, value], …]) -> list of pairs; anything
+    else is ignored rather than failing the search."""
+    try:
+        pairs = json.loads(raw)
+        return [(str(n), str(v)) for n, v in pairs]
+    except (TypeError, ValueError):
+        return []
+
+
+def filter_groups(chosen, stored, aliases):
+    """Chosen (name, value) labels -> one list of stored (name, value) pairs per
+    name. Values of one name are alternatives (30x40 OR 40x50); names add up
+    (30x40 AND black)."""
+    groups = {}
+    for name, value in chosen:
+        groups.setdefault(name, [])
+        for n, v in stored:
+            if (n if n == VARIANT else canonical(n, aliases)) == name and canonical(v, aliases) == value:
+                groups[name].append((n, v))
+    return list(groups.values())
 
 
 def values(x):

@@ -373,13 +373,72 @@ def test_server_image(server, store):
     assert e.value.code == 404
 
 
+# ------------------------------------------------------------------ filters
+def poster(n, size, colour_key, colour, removed=None):
+    lines = [line("Poster", size, attrs=[(colour_key, colour)])]
+    if removed:
+        lines.append(line("Old", removed, qty=0))
+    return order(lines, id=f"o{n}", name=f"#{n}")
+
+
+def test_store_filters(store):
+    store.save(
+        [
+            poster(1, "30x40", "Couleur", "Noir"),
+            poster(2, "30x40", "Colour", "Black", removed="50x70"),
+            poster(3, "40x50", "Couleur", "Blanc"),
+            poster(4, "40x50", "Couleur", "Blanc"),
+        ]
+    )
+    names = lambda r: sorted(o["name"] for o in r[0])  # noqa: E731
+    assert store.filters()[0] == {
+        "name": "",
+        "values": [{"value": "30x40", "count": 2}, {"value": "40x50", "count": 2}],
+    }
+    assert [f["name"] for f in store.filters()] == ["", "Couleur"]  # "Colour: Black" is seen once only
+    assert names(store.search("", filters=[("", "30x40"), ("", "40x50")])) == ["#1", "#2", "#3", "#4"]  # OR
+    assert names(store.search("", filters=[("", "40x50"), ("Couleur", "Blanc")])) == ["#3", "#4"]  # AND
+    assert names(store.search("", filters=[("", "50x70")])) == []  # removed lines are not filters
+    assert names(store.search("noir", filters=[("", "30x40")])) == ["#1"]  # with the search bar
+    store.save_settings(list(app.core.FIELDS), "", "Couleur: Colour\nNoir: Black")
+    assert store.filters()[1] == {
+        "name": "Couleur",
+        "values": [{"value": "Blanc", "count": 2}, {"value": "Noir", "count": 2}],
+    }
+    assert names(store.search("", filters=[("Couleur", "Noir")])) == ["#1", "#2"]
+    store.save([poster(1, "40x50", "Couleur", "Blanc")])  # an edited order is filed again
+    assert names(store.search("", filters=[("", "30x40")])) == ["#2"]
+
+
+def test_store_fills_filters_of_an_older_copy(tmp_path):
+    path = tmp_path / "old.db"
+    s = app.Store(path)
+    s.save([poster(1, "30x40", "Couleur", "Noir")])
+    s.db.execute("delete from facets")
+    s.db.commit()
+    s.db.close()
+    s = app.Store(path)
+    assert s.filters()[0]["values"] == [{"value": "30x40", "count": 1}]
+    s.db.close()
+
+
+def test_server_filters(server, store):
+    url, _ = server
+    store.save([poster(1, "30x40", "Couleur", "Noir"), poster(2, "30x40", "Couleur", "Noir")])
+    assert json.loads(get(url + "/api/filters")[2])[1]["name"] == "Couleur"
+    f = urllib.request.quote(json.dumps([["Couleur", "Noir"]]))
+    d = json.loads(get(url + "/api/orders?f=" + f)[2])
+    assert (d["total"], d["page"]) == (2, 1)
+    assert json.loads(get(url + "/api/orders?f=garbage")[2])["total"] == 4  # a bad filter is ignored
+
+
 # ------------------------------------------------------------------ settings
 def test_settings_default_and_saved(store):
-    assert store.settings() == {"fields": list(app.core.FIELDS), "lang": ""}
-    store.save_settings(["images", "bogus"], "fr")
-    assert store.settings() == {"fields": ["images"], "lang": "fr"}
+    assert store.settings() == {"fields": list(app.core.FIELDS), "lang": "", "aliases": ""}
+    store.save_settings(["images", "bogus"], "fr", "Black: Noir")
+    assert store.settings() == {"fields": ["images"], "lang": "fr", "aliases": "Black: Noir"}
     store.save_settings([], "xx")
-    assert store.settings() == {"fields": [], "lang": ""}
+    assert store.settings() == {"fields": [], "lang": "", "aliases": ""}
 
 
 def test_sync_follows_the_settings(store):
@@ -412,7 +471,8 @@ def test_server_settings(server, store):
     d = json.loads(get(url + "/api/settings")[2])
     assert d["fields"] == list(app.core.FIELDS)
     assert {"key": "customer", "scope": "read_customers"} in d["available"]
-    assert post(url + "/api/settings", {"fields": ["notes"], "lang": "fr"}) == {"fields": ["notes"], "lang": "fr"}
+    saved = post(url + "/api/settings", {"fields": ["notes"], "lang": "fr", "aliases": "Black: Noir"})
+    assert saved == {"fields": ["notes"], "lang": "fr", "aliases": "Black: Noir"}
     assert store.settings()["lang"] == "fr"
     for bad in (b"not json", {"lang": "fr"}, {"fields": 3}):
         with pytest.raises(HTTPError) as e:

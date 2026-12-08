@@ -15,6 +15,10 @@ It only **reads** your store: it never changes an order.
 - **Search anything.** Order number, customer, email, phone, address, city, product, variant, SKU, line item
   properties, metafields, tracking number, tags, notes. Type a few words in any order: every word must appear somewhere
   in the order. Accents and case don't matter. Put `-` in front of a word to exclude it.
+- **Filters, like in the Shopify admin.** Variant (size, colour…) and item properties become filter menus by
+  themselves, with the number of orders behind each value. Two values of one filter add up (30x40 or 40x50), two
+  filters narrow down (30x40 and black), and they work together with the search bar. Customers who write properties
+  in their own language? Group "Black", "Schwarz" and "Noir" under one label in the settings.
 - **The whole order on one screen.** Items with their variant, SKU and properties (engraving, colour, size, gift
   message…). Bundles and add-ons are shown on the card of the item they belong to. Links in properties and
   metafields are clickable.

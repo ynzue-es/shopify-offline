@@ -21,7 +21,7 @@ button { font: inherit; border: 1px solid #4a4a4a; background: #303030; color: #
 button:hover { background: #404040; } button:disabled { opacity: .5; cursor: default; }
 main { display: grid; grid-template-columns: minmax(420px, 1fr) minmax(420px, 1.15fr); gap: 16px; padding: 16px; }
 .card { background: var(--card); border-radius: 12px; box-shadow: 0 1px 0 rgba(0,0,0,.07), 0 0 0 1px rgba(0,0,0,.04); }
-#list { overflow: hidden; }
+#list { overflow: visible; }
 #count { padding: 10px 14px; color: var(--muted); border-bottom: 1px solid var(--line); }
 table { width: 100%; border-collapse: collapse; }
 td { padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -67,3 +67,18 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top
 dialog button[type=submit] { background: #1a1a1a; border-color: #1a1a1a; }
 .pager { display: flex; justify-content: center; align-items: center; gap: 14px; padding: 12px; color: var(--muted); }
 .pager[hidden] { display: none; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.filters[hidden] { display: none; }
+.filter { position: relative; }
+.filter summary { list-style: none; cursor: pointer; padding: 4px 10px; border: 1px dashed #b5b5b5; border-radius: 8px;
+                  font-size: 12px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter summary::-webkit-details-marker { display: none; }
+.filter summary::after { content: " ▾"; color: var(--muted); }
+.filter.on summary { border-style: solid; border-color: #303030; background: #f3f3f3; }
+.filter .menu { position: absolute; z-index: 3; top: calc(100% + 4px); left: 0; min-width: 220px; max-height: 320px; overflow: auto;
+                background: #fff; border-radius: 10px; padding: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.filter .menu label { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.filter .menu label:hover { background: #f3f3f3; }
+.filter .menu .small { margin-left: auto; padding-left: 12px; }
+.filters button.secondary { padding: 4px 10px; font-size: 12px; }
+dialog textarea { width: 100%; font: 12px/1.5 ui-monospace, Menlo, monospace; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }

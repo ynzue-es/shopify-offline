@@ -66,6 +66,13 @@ class Store:
         )
         self._write("create table if not exists state (key text primary key, value text)")
         self._write("create table if not exists images (url text primary key, type text, data blob)")
+        # What each order can be filtered on (core.facets), kept apart so a filter
+        # is an indexed lookup and not a scan of every order's JSON.
+        self._write("create table if not exists facets (order_id text, name text, value text)")
+        self._write("create index if not exists facets_pair on facets (name, value)")
+        if not self._read("select 1 from facets limit 1"):
+            # A copy made before filters existed: fill them from what is stored.
+            self.index_facets([json.loads(raw) for (raw,) in self._read("select raw from orders")])
 
     def _read(self, sql, args=()):
         with self.lock:
@@ -94,6 +101,22 @@ class Store:
                 (o["id"], v["number"], o["updatedAt"], json.dumps(o, ensure_ascii=False), core.search_text(o, v))
             )
         self._write("insert or replace into orders values (?,?,?,?,?)", rows)
+        self.index_facets(orders)
+
+    def index_facets(self, orders):
+        with self.lock:
+            self.db.executemany("delete from facets where order_id=?", [(o["id"],) for o in orders])
+            self.db.executemany(
+                "insert into facets values (?,?,?)", [(o["id"], n, v) for o in orders for n, v in core.facets(o)]
+            )
+            self.db.commit()
+
+    def filters(self):
+        """The filters the page offers, with the number of orders behind each value."""
+        return core.filter_list(self._read("select order_id, name, value from facets"), self.aliases())
+
+    def aliases(self):
+        return core.read_aliases(self.get("aliases") or "")
 
     def missing_images(self):
         """Thumbnails of every stored order that are not downloaded yet."""
@@ -111,21 +134,33 @@ class Store:
     def settings(self):
         """Ticked field groups and interface language, as saved from the settings panel."""
         fields = self.get("fields")
-        return {"fields": core.clean_fields(json.loads(fields) if fields else None), "lang": self.get("lang") or ""}
+        return {
+            "fields": core.clean_fields(json.loads(fields) if fields else None),
+            "lang": self.get("lang") or "",
+            "aliases": self.get("aliases") or "",
+        }
 
-    def save_settings(self, fields, lang):
-        self.set(fields=json.dumps(core.clean_fields(fields)), lang=lang if lang in LANGS else "")
+    def save_settings(self, fields, lang, aliases=""):
+        self.set(fields=json.dumps(core.clean_fields(fields)), lang=lang if lang in LANGS else "", aliases=aliases)
 
     def count(self):
         return self._read("select count(*) from orders")[0][0]
 
-    def search(self, q, limit=PER_PAGE, offset=0):
+    def search(self, q, limit=PER_PAGE, offset=0, filters=()):
         """Every typed term must appear somewhere in the order; "-term" excludes.
+        Filters narrow it further (see core.filter_groups).
         An exact order number comes first, then the most recent orders."""
         keep, drop = core.query_terms(q)
         clauses = ["search like ? escape '\\'"] * len(keep) + ["search not like ? escape '\\'"] * len(drop)
-        where = (" where " + " and ".join(clauses)) if clauses else ""
         args = [core.like(t) for t in keep + drop]
+        if filters:
+            stored = self._read("select distinct name, value from facets")
+            for group in core.filter_groups(filters, stored, self.aliases()):
+                # An empty group (a value no order has anymore) matches nothing.
+                pairs = " or ".join(["(name=? and value=?)"] * len(group)) or "0"
+                clauses.append(f"id in (select order_id from facets where {pairs})")  # noqa: S608 - only "?" placeholders
+                args += [x for pair in group for x in pair]
+        where = (" where " + " and ".join(clauses)) if clauses else ""
         rows = self._read(
             f"select raw from orders{where} order by (number = ?) desc, number desc limit ? offset ?",  # noqa: S608 - only "?" placeholders
             [*args, core.exact_number(keep), limit, offset],
@@ -303,10 +338,13 @@ def handler(store, sync):
             if u.path == "/api/orders":
                 qs = parse_qs(u.query)
                 q = qs.get("q", [""])[0]
-                total = store.search(q, limit=0)[1]
+                chosen = core.parse_filters(qs.get("f", ["[]"])[0])
+                total = store.search(q, limit=0, filters=chosen)[1]
                 page = core.page_number(qs.get("page", ["1"])[0], total, PER_PAGE)
-                orders, total = store.search(q, PER_PAGE, (page - 1) * PER_PAGE)
+                orders, total = store.search(q, PER_PAGE, (page - 1) * PER_PAGE, chosen)
                 return self.send({"orders": orders, "total": total, "page": page, "per_page": PER_PAGE})
+            if u.path == "/api/filters":
+                return self.send(store.filters())
             if u.path == "/api/image":
                 found = store.image(parse_qs(u.query).get("u", [""])[0])
                 if found:
@@ -330,9 +368,10 @@ def handler(store, sync):
                 try:
                     body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                     fields, lang = list(body["fields"]), str(body.get("lang", ""))
+                    aliases = str(body.get("aliases", ""))
                 except (ValueError, KeyError, TypeError):
                     return self.send({"error": "bad request"}, code=400)
-                store.save_settings(fields, lang)
+                store.save_settings(fields, lang, aliases)
                 # New fields: the sync re-reads every order with the new query.
                 threading.Thread(target=sync.run, daemon=True).start()
                 return self.send(store.settings())

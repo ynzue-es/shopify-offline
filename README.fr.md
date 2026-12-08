@@ -13,6 +13,11 @@ Elle ne fait que **lire** votre boutique : elle ne modifie jamais une commande.
 
 ## Ce que ça fait
 
+- **Des filtres, comme dans l'admin Shopify.** La variante (taille, couleur…) et les propriétés des articles
+  deviennent d'elles-mêmes des menus de filtre, avec le nombre de commandes derrière chaque valeur. Deux valeurs d'un
+  même filtre s'additionnent (30x40 ou 40x50), deux filtres se cumulent (30x40 et noir), et tout marche avec la barre
+  de recherche. Des clients qui écrivent les propriétés dans leur langue ? Regroupez « Black », « Schwarz » et
+  « Noir » sous un seul libellé dans les réglages.
 - **Tout se cherche.** Numéro de commande, client, e-mail, téléphone, adresse, ville, produit, variante, SKU,
   propriétés d'article, metafields, numéro de suivi, tags, notes. Tapez quelques mots dans n'importe quel ordre :
   chaque mot doit apparaître quelque part dans la commande. Accents et majuscules ne comptent pas. Un `-` devant un
