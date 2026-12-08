@@ -31,13 +31,31 @@ Elle ne fait que **lire** votre boutique : elle ne modifie jamais une commande.
 
 ## Démarrage
 
-Il faut **Python 3.11 ou plus récent** ([python.org](https://www.python.org/downloads/)).
+### Avec Docker (recommandé)
+
+Il faut **Docker** ([Docker Desktop](https://www.docker.com/products/docker-desktop/) sur Mac et Windows).
 
 ```bash
 git clone https://github.com/ynzue-es/shopify-offline.git
 cd shopify-offline
-make install                 # ou : python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env         # puis mettez votre boutique et votre clé dans .env
+docker compose up -d         # ou : make up
+```
+
+Ouvrez `http://127.0.0.1:8777`. L'application redémarre avec l'ordinateur, et la copie des commandes vit dans un
+volume Docker qui survit aux mises à jour (`git pull && docker compose up -d --build`). `docker compose logs -f`
+montre ce qu'elle fait, `docker compose down` l'arrête.
+
+Le conteneur tourne sous un utilisateur sans privilèges, sur un système de fichiers en lecture seule, sans capacités
+Linux, et n'est publié que sur `127.0.0.1`. La clé est lue dans `.env` au lancement, jamais copiée dans l'image.
+
+### Sans Docker
+
+Il faut **Python 3.11 ou plus récent** ([python.org](https://www.python.org/downloads/)).
+
+```bash
+make install                 # ou : python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env
 make run                     # ou : .venv/bin/python app.py
 ```
 

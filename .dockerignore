@@ -1,0 +1,7 @@
+# Everything is excluded, then only what the image needs is let back in:
+# a new secret or data file can never slip into the image by default.
+*
+!app.py
+!core.py
+!requirements.txt
+!static/

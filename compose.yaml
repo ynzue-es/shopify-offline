@@ -1,0 +1,28 @@
+# docker compose up -d   ->  http://127.0.0.1:8777
+services:
+  shopify-offline:
+    build: .
+    image: shopify-offline
+    restart: unless-stopped
+    # The key, read at run time from .env (never copied into the image).
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: ${PORT:-8777}
+    # 127.0.0.1 only: other devices on the network can't open your orders. The
+    # same port on both sides, because the server checks the Host header against it.
+    ports:
+      - "127.0.0.1:${PORT:-8777}:${PORT:-8777}"
+    volumes:
+      - data:/data
+    # Hardening: nothing to write outside /data, no Linux capabilities, no way
+    # to gain privileges.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  # The local copy of your orders. It survives rebuilds and updates;
+  # `docker compose down -v` deletes it.
+  data:

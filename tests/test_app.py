@@ -277,11 +277,28 @@ def test_load_env(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("SHOPIFY_STORE=a.myshopify.com\nPORT=9000\nOTHER=x\n")
     monkeypatch.setattr(app, "HERE", tmp_path)
     monkeypatch.setenv("PORT", "9100")
+    monkeypatch.setenv("HOST", "0.0.0.0")  # noqa: S104 - the container's setting
     monkeypatch.setenv("HOME_SECRET", "not read")
     env = app.load_env()
     assert env["SHOPIFY_STORE"] == "a.myshopify.com"
     assert env["PORT"] == "9100"  # the environment wins over .env
+    assert env["HOST"] == "0.0.0.0"  # noqa: S104
     assert "HOME_SECRET" not in env
+
+
+def test_server_host(store):
+    every = "0.0.0.0"  # noqa: S104 - what the container asks for
+    srv = app.server(store, None, 0, every)
+    assert srv.server_address[0] == every
+    srv.server_close()
+    srv = app.server(store, None, 0)
+    assert srv.server_address[0] == "127.0.0.1"  # never the network by default
+    srv.server_close()
+
+
+def test_sigterm_stops_like_ctrl_c():
+    with pytest.raises(KeyboardInterrupt):
+        app.stop(15, None)
 
 
 def test_main_refuses_incomplete_config(tmp_path, monkeypatch):

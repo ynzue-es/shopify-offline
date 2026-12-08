@@ -31,18 +31,35 @@ It only **reads** your store: it never changes an order.
 
 ## Quick start
 
-You need **Python 3.11 or newer** ([python.org](https://www.python.org/downloads/)).
+### With Docker (recommended)
+
+You need **Docker** ([Docker Desktop](https://www.docker.com/products/docker-desktop/) on Mac and Windows).
 
 ```bash
 git clone https://github.com/ynzue-es/shopify-offline.git
 cd shopify-offline
-make install                 # or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env         # then put your store and your key in .env
+docker compose up -d         # or: make up
+```
+
+Open `http://127.0.0.1:8777`. The app restarts with the computer, and your copy of the orders lives in a Docker
+volume that survives updates (`git pull && docker compose up -d --build`). `docker compose logs -f` shows what it
+does, `docker compose down` stops it.
+
+The container runs as an unprivileged user on a read-only filesystem, without Linux capabilities, and is published
+on `127.0.0.1` only. Your key is read from `.env` at run time and never copied into the image.
+
+### Without Docker
+
+You need **Python 3.11 or newer** ([python.org](https://www.python.org/downloads/)).
+
+```bash
+make install                 # or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env
 make run                     # or: .venv/bin/python app.py
 ```
 
-Your browser opens on the app. The first sync reads all your orders (about 20 seconds for 700 orders), the next ones
-only read what changed.
+The first sync reads all your orders (about 20 seconds for 700 orders), the next ones only read what changed.
 
 ## Getting your API key
 
@@ -110,6 +127,7 @@ make lint       # ruff (Python) and eslint (JavaScript)
 make test       # unit and integration tests, no network
 make mutation   # mutation testing: 100 % of the mutants of core.py must be killed
 make e2e        # the real page in Chrome, through Playwright
+make docker     # build the image and check it starts healthy, refuses other sites and stops cleanly
 ```
 
 `core.py` holds the pure rules (reading an order, building the search index), `app.py` the database, the Shopify

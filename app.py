@@ -14,6 +14,7 @@ this file holds the network, the database and the web server.
 import contextlib
 import json
 import os
+import signal
 import sqlite3
 import sys
 import threading
@@ -343,8 +344,19 @@ def handler(store, sync):
     return Handler
 
 
-def server(store, sync, port):
-    return ThreadingHTTPServer(("127.0.0.1", port), handler(store, sync))
+def server(store, sync, port, host="127.0.0.1"):
+    """127.0.0.1 by default: nothing else on the network can reach the orders.
+    The container listens on 0.0.0.0 because its 127.0.0.1 is its own, unreachable
+    from the computer; Docker then publishes the port on the computer's 127.0.0.1
+    only (compose.yaml), and the Host check still refuses any other name."""
+    return ThreadingHTTPServer((host, port), handler(store, sync))
+
+
+def stop(*_):
+    """SIGTERM (docker stop, a service manager) ends like Ctrl+C. Without it,
+    Python running as PID 1 in a container ignores SIGTERM and Docker has to kill
+    it after 10 seconds, possibly in the middle of writing the database."""
+    raise KeyboardInterrupt
 
 
 def load_env():
@@ -352,7 +364,9 @@ def load_env():
     env_file = HERE / ".env"
     env = core.read_env(env_file.read_text()) if env_file.exists() else {}
     return env | {
-        k: v for k, v in os.environ.items() if k.startswith("SHOPIFY_") or k in ("PORT", "SYNC_MINUTES", "DATABASE")
+        k: v
+        for k, v in os.environ.items()
+        if k.startswith("SHOPIFY_") or k in ("HOST", "PORT", "SYNC_MINUTES", "DATABASE")
     }
 
 
@@ -364,7 +378,8 @@ def main():
     store = Store(env.get("DATABASE", HERE / "orders.db"))
     sync = Sync(store, Shopify(env), every=int(env.get("SYNC_MINUTES", "5")) * 60)
     threading.Thread(target=sync.loop, daemon=True).start()
-    srv = server(store, sync, int(env.get("PORT", "8777")))
+    srv = server(store, sync, int(env.get("PORT", "8777")), env.get("HOST", "127.0.0.1"))
+    signal.signal(signal.SIGTERM, stop)
     url = f"http://127.0.0.1:{srv.server_port}"
     print(f"Shopify Offline running at {url}  (Ctrl+C to stop)")
     if not os.environ.get("NO_BROWSER"):
