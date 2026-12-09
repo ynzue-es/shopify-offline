@@ -216,3 +216,14 @@ def test_filters(site, page):
     page.click("#clear")
     expect(page.locator("#count")).to_have_text("6 orders")
     expect(page.locator("#filters details.on")).to_have_count(0)
+
+
+def test_highlight_not_repeated_as_add_on(site, page):
+    expect = playwright.expect
+    nfc = {"id": "g9", "title": "Poster", "customAttributes": [{"key": "NFC", "value": "Add chip"}]}
+    site.store.save([order([line("Poster", group=nfc), line("NFC chip", group=nfc)], id="n1", name="#4001")])
+    site.store.save_settings(list(app.core.FIELDS), "", "📲 NFC chip: Add chip")
+    page.goto(site)
+    row = page.locator("#rows tr", has_text="#4001")
+    expect(row.locator(".b-mark")).to_have_text("📲 NFC chip")
+    expect(row.locator(".b-blue")).to_have_count(0)  # the add-on line says the same thing

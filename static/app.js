@@ -87,11 +87,15 @@ const thumb = (url, cls = "thumb") => (url ? `<img class="${cls}" src="/api/imag
 const propChips = (props) => Object.entries(props).map(([k, v]) => `<span class="prop"><b>${esc(k)}</b> ${linkify(v)}</span>`).join("");
 
 // ---------------------------------------------------------------- orders
+// "📲 NFC chip" -> "nfc chip": an add-on already shown as a highlight is not repeated.
+const plain = (s) => s.replace(/^[\p{So}\p{Sk}\uFE0F\s]+/u, "").trim().toLowerCase();
+
 function summary(o) {
   const live = o.items.filter((i) => !i.removed);
   const n = live.reduce((s, i) => s + i.qty, 0);
+  const marked = o.highlights.map(plain);
   return badge(t("items", n)) + o.highlights.map((x) => badge(x, "b-mark")).join("") + live.flatMap((i) => i.components.map((c) => c.title))
-    .filter((x, k, all) => all.indexOf(x) === k).slice(0, 4).map((x) => badge(x, "b-blue")).join("");
+    .filter((x, k, all) => all.indexOf(x) === k && !marked.includes(plain(x))).slice(0, 4).map((x) => badge(x, "b-blue")).join("");
 }
 
 function renderList() {
