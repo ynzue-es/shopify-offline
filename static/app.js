@@ -13,7 +13,7 @@ const STRINGS = {
     orders: (n) => `${n} order${n === 1 ? "" : "s"}`, range: (a, b, n) => `${a}–${b} of ${n}`,
     prev: "Previous", next: "Next", clear: "Clear filters",
     aliasesTitle: "Group filters",
-    aliasesHelp: "One group per line, \"Label: other name | other name\". For properties written in your customers' languages, e.g. \"Black: Noir | Schwarz\". Variant options are Option 1, Option 2…: \"Size: Option 1\" names them.",
+    aliasesHelp: "One group per line, \"Label: other name | other name\". For properties written in your customers' languages, e.g. \"Black: Noir | Schwarz\". Variant options are Option 1, Option 2…: \"Size: Option 1\" names them. A label starting with an emoji (\"🎁 Gift: …\") shows on the order's row.",
     items: (n) => `${n} item${n === 1 ? "" : "s"}`,
     synced: (a, n) => `Synced ${a} · ${n} orders`, syncing: (p) => `Syncing… ${p}`,
     offline: (a, n) => `Offline · copy from ${a} · ${n} orders`, stopped: "Local server stopped",
@@ -37,7 +37,7 @@ const STRINGS = {
     orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, range: (a, b, n) => `${a}–${b} sur ${n}`,
     prev: "Précédent", next: "Suivant", clear: "Effacer les filtres",
     aliasesTitle: "Regrouper les filtres",
-    aliasesHelp: "Un groupe par ligne, « Libellé: autre nom | autre nom ». Pour les propriétés écrites dans la langue de tes clients, par ex. « Noir: Black | Schwarz ». Les options de variante s'appellent Option 1, Option 2… : « Taille: Option 1 » les nomme.",
+    aliasesHelp: "Un groupe par ligne, « Libellé: autre nom | autre nom ». Pour les propriétés écrites dans la langue de tes clients, par ex. « Noir: Black | Schwarz ». Les options de variante s'appellent Option 1, Option 2… : « Taille: Option 1 » les nomme. Un libellé qui commence par un emoji (« 🎁 Cadeau: … ») s'affiche sur la ligne de la commande.",
     items: (n) => `${n} article${n > 1 ? "s" : ""}`,
     synced: (a, n) => `À jour ${a} · ${n} commandes`, syncing: (p) => `Synchronisation… ${p}`,
     offline: (a, n) => `Hors ligne · copie ${a} · ${n} commandes`, stopped: "Serveur local arrêté",
@@ -90,7 +90,7 @@ const propChips = (props) => Object.entries(props).map(([k, v]) => `<span class=
 function summary(o) {
   const live = o.items.filter((i) => !i.removed);
   const n = live.reduce((s, i) => s + i.qty, 0);
-  return badge(t("items", n)) + live.flatMap((i) => i.components.map((c) => c.title))
+  return badge(t("items", n)) + o.highlights.map((x) => badge(x, "b-mark")).join("") + live.flatMap((i) => i.components.map((c) => c.title))
     .filter((x, k, all) => all.indexOf(x) === k).slice(0, 4).map((x) => badge(x, "b-blue")).join("");
 }
 
@@ -127,7 +127,8 @@ function renderDetail(o) {
     <h2>${esc(o.name)}</h2>
     <div class="small">${fmtDate(o.date)}${o.total.amount ? ` · ${money(o.total)}` : ""}</div>
     <div style="margin-top:6px">${o.cancelled ? badge(t("cancelled"), "b-red") : ""}
-      ${statusBadge(o.payment)} ${statusBadge(o.fulfillment)} ${o.tags.map((x) => badge(x)).join("")}</div>
+      ${statusBadge(o.payment)} ${statusBadge(o.fulfillment)} ${o.tags.map((x) => badge(x)).join("")}
+      ${o.highlights.map((x) => badge(x, "b-mark")).join("")}</div>
     <h3>${esc(t("hItems"))}</h3>${o.items.map(renderItem).join("") || `<div class="small">${esc(t("noItems"))}</div>`}
     <h3>${esc(t("hCustomer"))}</h3>
     <div class="grid">

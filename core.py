@@ -227,6 +227,16 @@ def filter_list(rows, aliases, minimum=2):
     ]
 
 
+def highlights(o, aliases):
+    """Labels shown on the order's row in the list, to read it at a glance.
+
+    The user decides which, with no setting of its own: a grouping label that
+    starts with an emoji ("🎁 Gift wrapped: …", "📲 NFC chip: …") is a value
+    worth seeing without opening the order. Every other value stays in the detail."""
+    labels = (canonical(v, aliases) for _, v in facets(o))
+    return list(dict.fromkeys(x for x in labels if unicodedata.category(x[0]) == "So"))
+
+
 def parse_filters(raw):
     """The `f` URL parameter (JSON [[name, value], …]) -> list of pairs; anything
     else is ignored rather than failing the search."""

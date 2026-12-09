@@ -486,3 +486,15 @@ def test_filter_groups():
         [("Couleur", "Noir"), ("Colour", "Black")],
         [],
     ]
+
+
+def test_highlights():
+    o = order(
+        [
+            line("Poster", "30x40", attrs=[("Gift", "Wrapped"), ("NFC", "Add chip"), ("Colour", "Black")]),
+            line("Card", attrs=[("Gift", "Wrapped")]),
+        ]
+    )
+    aliases = core.read_aliases("🎁 Wrapped: Wrapped\n📲 NFC chip: Add chip\n★ Size: 30x40")
+    assert core.highlights(o, aliases) == ["🎁 Wrapped", "📲 NFC chip", "★ Size"]  # once each, in filter order
+    assert core.highlights(o, {}) == []

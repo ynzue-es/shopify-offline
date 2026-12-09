@@ -170,7 +170,9 @@ class Store:
             [*args, core.exact_number(keep), limit, offset],
         )
         total = self._read(f"select count(*) from orders{where}", args)[0][0]  # noqa: S608
-        return [core.view(json.loads(r[0])) for r in rows], total
+        aliases = self.aliases()
+        orders = [json.loads(r[0]) for r in rows]
+        return [core.view(o) | {"highlights": core.highlights(o, aliases)} for o in orders], total
 
 
 # --------------------------------------------------------------------------

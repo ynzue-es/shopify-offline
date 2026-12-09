@@ -187,12 +187,15 @@ def test_filters(site, page):
         [
             order([line("Poster", "30x40", attrs=[("Couleur", "Noir")])], id="f1", name="#3001"),
             order([line("Poster", "30x40", attrs=[("Colour", "Black")])], id="f2", name="#3002"),
-            order([line("Poster", "40x50", attrs=[("Couleur", "Noir")])], id="f3", name="#3003"),
+            order([line("Poster", "40x50", attrs=[("Couleur", "Noir"), ("Wrap", "Wrapped")])], id="f3", name="#3003"),
         ]
     )
-    site.store.save_settings(list(app.core.FIELDS), "", "Couleur: Colour\nNoir: Black\nSize: Option 1")
+    site.store.save_settings(
+        list(app.core.FIELDS), "", "Couleur: Colour\nNoir: Black\nSize: Option 1\n🎁 Gift: Wrapped"
+    )
     page.goto(site)
     expect(page.locator("#count")).to_have_text("6 orders")
+    expect(page.locator("#rows tr", has_text="#3002").locator(".b-mark")).to_have_count(0)
     size = page.locator("#filters details", has_text="Size")
     size.locator("summary").click()
     size.get_by_label("30x40").check()
@@ -207,6 +210,8 @@ def test_filters(site, page):
     expect(page.locator("#count")).to_have_text("3 orders")
     page.fill("#q", "3003")
     expect(page.locator("#count")).to_have_text("1 order")
+    expect(page.locator("#rows .b-mark")).to_have_text("🎁 Gift")  # read at a glance on the row
+    expect(page.locator("#detail .b-mark")).to_have_text("🎁 Gift")
     page.fill("#q", "")
     page.click("#clear")
     expect(page.locator("#count")).to_have_text("6 orders")
