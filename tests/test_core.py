@@ -498,3 +498,17 @@ def test_highlights():
     aliases = core.read_aliases("🎁 Wrapped: Wrapped\n📲 NFC chip: Add chip\n★ Size: 30x40")
     assert core.highlights(o, aliases) == ["🎁 Wrapped", "📲 NFC chip", "★ Size"]  # once each, in filter order
     assert core.highlights(o, {}) == []
+
+
+def test_filter_excluded():
+    stored = [
+        ("Option 1", "30x40"),
+        ("Option 1", "40x50"),
+        ("Couleur", "Noir"),
+        ("Colour", "Black"),
+        ("Colour", "White"),
+    ]
+    aliases = core.read_aliases("Couleur: Colour\nNoir: Black")
+    chosen = [("Option 1", "30x40"), ("Couleur", "Noir")]
+    assert core.filter_excluded(chosen, stored, aliases) == [("Option 1", "40x50"), ("Colour", "White")]
+    assert core.filter_excluded([], stored, aliases) == []

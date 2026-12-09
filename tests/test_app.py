@@ -415,6 +415,27 @@ def test_store_filters(store):
     assert names(store.search("", filters=[("Option 1", "30x40")])) == ["#2"]
 
 
+def test_store_strict_filters(store):
+    def multi(n, *lines):
+        return order(
+            [line("Poster", size, attrs=[("Couleur", colour)]) for size, colour in lines], id=f"o{n}", name=f"#{n}"
+        )
+
+    store.save(
+        [
+            multi(1, ("30x40", "Noir")),
+            multi(2, ("30x40", "Noir"), ("40x50", "Blanc")),
+            multi(3, ("30x40", "Noir"), ("30x40", "Blanc")),
+            order([line("Poster", "30x40", attrs=[("Couleur", "Noir")]), line("Gift card")], id="o4", name="#4"),
+        ]
+    )
+    names = lambda r: sorted(o["name"] for o in r[0])  # noqa: E731
+    chosen = [("Option 1", "30x40"), ("Couleur", "Noir")]
+    assert names(store.search("", filters=chosen)) == ["#1", "#2", "#3", "#4"]  # at least one
+    assert names(store.search("", filters=chosen, strict=True)) == ["#1", "#4"]  # only that; a gift card is fine
+    assert names(store.search("", strict=True)) == ["#1", "#2", "#3", "#4"]  # strict alone filters nothing
+
+
 def test_store_fills_filters_of_an_older_copy(tmp_path):
     path = tmp_path / "old.db"
     s = app.Store(path)
@@ -440,6 +461,10 @@ def test_server_filters(server, store):
     d = json.loads(get(url + "/api/orders?f=" + f)[2])
     assert (d["total"], d["page"]) == (2, 1)
     assert json.loads(get(url + "/api/orders?f=garbage")[2])["total"] == 4  # a bad filter is ignored
+    store.save([order([line("Poster", "30x40", attrs=[("Couleur", "Noir")]), line("P", "40x50")], id="o3", name="#3")])
+    f = urllib.request.quote(json.dumps([["Option 1", "30x40"]]))
+    assert json.loads(get(url + "/api/orders?f=" + f)[2])["total"] == 3
+    assert json.loads(get(url + "/api/orders?strict=1&f=" + f)[2])["total"] == 2
 
 
 # ------------------------------------------------------------------ settings

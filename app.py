@@ -150,7 +150,7 @@ class Store:
     def count(self):
         return self._read("select count(*) from orders")[0][0]
 
-    def search(self, q, limit=PER_PAGE, offset=0, filters=()):
+    def search(self, q, limit=PER_PAGE, offset=0, filters=(), strict=False):
         """Every typed term must appear somewhere in the order; "-term" excludes.
         Filters narrow it further (see core.filter_groups).
         An exact order number comes first, then the most recent orders."""
@@ -164,6 +164,12 @@ class Store:
                 pairs = " or ".join(["(name=? and value=?)"] * len(group)) or "0"
                 clauses.append(f"id in (select order_id from facets where {pairs})")  # noqa: S608 - only "?" placeholders
                 args += [x for pair in group for x in pair]
+            excluded = core.filter_excluded(filters, stored, self.aliases()) if strict else []
+            if excluded:
+                # Strict: nothing else under the chosen filters ("only 30x40 black").
+                pairs = " or ".join(["(name=? and value=?)"] * len(excluded))
+                clauses.append(f"id not in (select order_id from facets where {pairs})")  # noqa: S608 - only "?"
+                args += [x for pair in excluded for x in pair]
         where = (" where " + " and ".join(clauses)) if clauses else ""
         rows = self._read(
             f"select raw from orders{where} order by (number = ?) desc, number desc limit ? offset ?",  # noqa: S608 - only "?" placeholders
@@ -345,9 +351,10 @@ def handler(store, sync):
                 qs = parse_qs(u.query)
                 q = qs.get("q", [""])[0]
                 chosen = core.parse_filters(qs.get("f", ["[]"])[0])
-                total = store.search(q, limit=0, filters=chosen)[1]
+                strict = qs.get("strict", [""])[0] == "1"
+                total = store.search(q, limit=0, filters=chosen, strict=strict)[1]
                 page = core.page_number(qs.get("page", ["1"])[0], total, PER_PAGE)
-                orders, total = store.search(q, PER_PAGE, (page - 1) * PER_PAGE, chosen)
+                orders, total = store.search(q, PER_PAGE, (page - 1) * PER_PAGE, chosen, strict)
                 return self.send({"orders": orders, "total": total, "page": page, "per_page": PER_PAGE})
             if u.path == "/api/filters":
                 return self.send(store.filters())

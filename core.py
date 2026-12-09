@@ -260,6 +260,20 @@ def filter_groups(chosen, stored, aliases):
     return list(groups.values())
 
 
+def filter_excluded(chosen, stored, aliases):
+    """Strict filtering: the stored pairs of a chosen filter whose value is NOT
+    chosen. An order carrying one of them has something else besides the chosen
+    values ("30x40 black" plus a 40x50), so strict mode leaves it out. Lines
+    without that filter at all (a gift card, a service) do not count."""
+    names = {n for n, _ in chosen}
+    keep = set(chosen)
+    return [
+        (n, v)
+        for n, v in stored
+        if canonical(n, aliases) in names and (canonical(n, aliases), canonical(v, aliases)) not in keep
+    ]
+
+
 def values(x):
     """Every VALUE of a JSON document, never its keys: indexing keys made
     "alu" match every order, through the key "value"."""

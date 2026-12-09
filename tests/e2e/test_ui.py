@@ -227,3 +227,32 @@ def test_highlight_not_repeated_as_add_on(site, page):
     row = page.locator("#rows tr", has_text="#4001")
     expect(row.locator(".b-mark")).to_have_text("📲 NFC chip")
     expect(row.locator(".b-blue")).to_have_count(0)  # the add-on line says the same thing
+
+
+def test_strict_filters(site, page):
+    expect = playwright.expect
+    site.store.save(
+        [
+            order([line("Poster", "30x40", attrs=[("Colour", "Black")])], id="s1", name="#5001"),
+            order(
+                [
+                    line("Poster", "30x40", attrs=[("Colour", "Black")]),
+                    line("Poster", "50x70", attrs=[("Colour", "White")]),
+                ],
+                id="s2",
+                name="#5002",
+            ),
+        ]
+    )
+    page.goto(site)
+    size = page.locator("#filters details", has_text="Option 1")
+    size.locator("summary").click()
+    size.get_by_label("30x40").check()
+    expect(page.locator("#count")).to_have_text("2 orders")  # at least one 30x40
+    expect(page.locator("#strict")).not_to_be_checked()
+    page.locator("#strict").check()
+    expect(page.locator("#count")).to_have_text("1 order")  # nothing but 30x40
+    expect(page.locator("#rows tr")).to_contain_text("#5001")
+    page.click("#clear")
+    expect(page.locator("#count")).to_have_text("5 orders")
+    expect(page.locator("#strict")).to_have_count(0)  # only offered with a filter chosen

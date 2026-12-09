@@ -12,6 +12,7 @@ const STRINGS = {
     sync: "Sync", settings: "Settings", select: "Select an order.", none: "No order matches.",
     orders: (n) => `${n} order${n === 1 ? "" : "s"}`, range: (a, b, n) => `${a}–${b} of ${n}`,
     prev: "Previous", next: "Next", clear: "Clear filters",
+    strict: "Only these", strictHelp: "Orders holding nothing else under the chosen filters: only 30x40 black, no 40x50 or white besides.",
     aliasesTitle: "Group filters",
     aliasesHelp: "One group per line, \"Label: other name | other name\". For properties written in your customers' languages, e.g. \"Black: Noir | Schwarz\". Variant options are Option 1, Option 2…: \"Size: Option 1\" names them. A label starting with an emoji (\"🎁 Gift: …\") shows on the order's row.",
     items: (n) => `${n} item${n === 1 ? "" : "s"}`,
@@ -36,6 +37,7 @@ const STRINGS = {
     sync: "Synchroniser", settings: "Réglages", select: "Choisis une commande.", none: "Aucune commande ne correspond.",
     orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, range: (a, b, n) => `${a}–${b} sur ${n}`,
     prev: "Précédent", next: "Suivant", clear: "Effacer les filtres",
+    strict: "Uniquement ça", strictHelp: "Les commandes qui n'ont rien d'autre dans les filtres choisis : que du 30x40 noir, sans 40x50 ni blanc à côté.",
     aliasesTitle: "Regrouper les filtres",
     aliasesHelp: "Un groupe par ligne, « Libellé: autre nom | autre nom ». Pour les propriétés écrites dans la langue de tes clients, par ex. « Noir: Black | Schwarz ». Les options de variante s'appellent Option 1, Option 2… : « Taille: Option 1 » les nomme. Un libellé qui commence par un emoji (« 🎁 Cadeau: … ») s'affiche sur la ligne de la commande.",
     items: (n) => `${n} article${n > 1 ? "s" : ""}`,
@@ -77,6 +79,8 @@ let settings = null;
 // Chosen filters, [name, value] pairs as the server labels them.
 let chosen = [];
 let openMenu = null;
+// Strict: "only 30x40 black", not "at least one 30x40 black".
+let strict = false;
 
 const badge = (text, cls = "") => `<span class="badge ${cls}">${esc(text)}</span>`;
 const statusBadge = (key) => badge(key ? t(key) : "?", COLOURS[key] || "");
@@ -174,12 +178,19 @@ async function loadFilters() {
       <div class="menu">${f.values.map((x) => `<label><input type="checkbox" data-i="${i}" value="${esc(x.value)}"
         ${isChosen(f.name, x.value) ? "checked" : ""}> ${esc(x.value)} <span class="small">${x.count}</span></label>`).join("")}</div>
     </details>`;
-  }).join("") + (chosen.length ? `<button type="button" class="secondary" id="clear">${esc(t("clear"))}</button>` : "");
+  }).join("") + (chosen.length ? `<label class="strict" title="${esc(t("strictHelp"))}"><input type="checkbox" id="strict"
+      ${strict ? "checked" : ""}> ${esc(t("strict"))}</label>
+    <button type="button" class="secondary" id="clear">${esc(t("clear"))}</button>` : "");
   $("#filters").hidden = !list.length;
   $("#filters").dataset.names = JSON.stringify(list.map((f) => f.name));
 }
 
 $("#filters").addEventListener("change", (e) => {
+  if (e.target.id === "strict") {
+    strict = e.target.checked;
+    search(1);
+    return;
+  }
   const name = JSON.parse($("#filters").dataset.names)[e.target.dataset.i];
   const value = e.target.value;
   chosen = e.target.checked ? [...chosen, [name, value]] : chosen.filter(([n, v]) => !(n === name && v === value));
@@ -189,6 +200,7 @@ $("#filters").addEventListener("change", (e) => {
 $("#filters").addEventListener("click", (e) => {
   if (e.target.id !== "clear") return;
   chosen = [];
+  strict = false;
   openMenu = null;
   loadFilters().then(() => search(1));
 });
@@ -203,7 +215,8 @@ $("#filters").addEventListener("toggle", (e) => {
 async function search(newPage = 1) {
   const q = $("#q").value;
   const f = encodeURIComponent(JSON.stringify(chosen));
-  const r = await fetch(`/api/orders?q=${encodeURIComponent(q)}&page=${newPage}&f=${f}`).then((res) => res.json());
+  const only = strict && chosen.length ? "&strict=1" : "";
+  const r = await fetch(`/api/orders?q=${encodeURIComponent(q)}&page=${newPage}&f=${f}${only}`).then((res) => res.json());
   orders = r.orders;
   page = r.page;
   $("#count").textContent = t("orders", r.total);

@@ -83,3 +83,4 @@ dialog button[type=submit] { background: #1a1a1a; border-color: #1a1a1a; }
 .filters button.secondary { padding: 4px 10px; font-size: 12px; }
 dialog textarea { width: 100%; font: 12px/1.5 ui-monospace, Menlo, monospace; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }
 .b-mark { background: #fff1d6; color: #5e4200; font-size: 12.5px; }
+.filters .strict { display: flex; gap: 6px; align-items: center; font-size: 12px; padding: 0 6px; cursor: pointer; }
