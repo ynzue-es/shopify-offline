@@ -434,26 +434,38 @@ ROWS = [
 
 def test_filter_list():
     aliases = core.read_aliases("Couleur: Colour | Option 2\nNoir: Black\nFormat: Option 1")
-    assert core.filter_list(ROWS, aliases) == [
+    assert core.filter_list(ROWS, aliases, 0) == [
         {"name": "Couleur", "values": [{"value": "Noir", "count": 2}, {"value": "Blanc", "count": 1}]},
         {"name": "Format", "values": [{"value": "30x40", "count": 2}, {"value": "50x70", "count": 1}]},
         {"name": "Size", "values": [{"value": "M", "count": 3}, {"value": "S", "count": 2}]},
     ]
 
 
+def test_filter_list_none():
+    rows = [("o1", "NFC", "Yes"), ("o2", "NFC", "Yes"), ("o2", "Option 1", "S"), ("o3", "Chip", "Yes")]
+    aliases = core.read_aliases("NFC: Chip")
+    assert core.filter_list(rows, aliases, total=5) == [
+        {"name": "Option 1", "values": [{"value": "S", "count": 1}, {"value": "", "count": 4}]},
+        {"name": "NFC", "values": [{"value": "Yes", "count": 3}, {"value": "", "count": 2}]},  # o4, o5
+    ]
+    full = [("o1", "NFC", "Yes"), ("o2", "NFC", "Yes")]
+    assert core.filter_list(full, {}, total=2) == [{"name": "NFC", "values": [{"value": "Yes", "count": 2}]}]
+    assert core.filter_list(full, {}, total=3)[0]["values"][-1] == {"value": "", "count": 1}
+
+
 def test_filter_list_options_first():
     rows = [("o1", "Option 1", "S"), ("o1", "Colour", "Red"), ("o2", "Colour", "Red")]
-    assert [f["name"] for f in core.filter_list(rows, {})] == ["Option 1", "Colour"]
+    assert [f["name"] for f in core.filter_list(rows, {}, 0)] == ["Option 1", "Colour"]
 
 
 def test_filter_list_minimum_and_ties():
     rows = [("o1", "b", "y"), ("o2", "b", "x"), ("o3", "a", "z"), ("o3", "B2", "q")]
-    assert core.filter_list(rows, {}, minimum=1) == [
+    assert core.filter_list(rows, {}, 0, minimum=1) == [
         {"name": "a", "values": [{"value": "z", "count": 1}]},
         {"name": "b", "values": [{"value": "x", "count": 1}, {"value": "y", "count": 1}]},
         {"name": "B2", "values": [{"value": "q", "count": 1}]},
     ]
-    assert core.filter_list(rows, {}) == []
+    assert core.filter_list(rows, {}, 0) == []
 
 
 @pytest.mark.parametrize(
@@ -482,9 +494,17 @@ def test_filter_groups():
     aliases = core.read_aliases("Couleur: Colour\nNoir: Black")
     chosen = [("Option 1", "30x40"), ("Option 1", "50x70"), ("Couleur", "Noir"), ("Size", "XL")]
     assert core.filter_groups(chosen, stored, aliases) == [
-        [("Option 1", "30x40"), ("Option 1", "50x70")],
-        [("Couleur", "Noir"), ("Colour", "Black")],
-        [],
+        {"pairs": [("Option 1", "30x40"), ("Option 1", "50x70")], "absent": []},
+        {"pairs": [("Couleur", "Noir"), ("Colour", "Black")], "absent": []},
+        {"pairs": [], "absent": []},
+    ]
+
+
+def test_filter_groups_none():
+    stored = [("Couleur", "Noir"), ("Colour", "Black"), ("Colour", "White"), ("Option 1", "S")]
+    aliases = core.read_aliases("Couleur: Colour\nNoir: Black")
+    assert core.filter_groups([("Couleur", core.NONE), ("Couleur", "Noir")], stored, aliases) == [
+        {"pairs": [("Couleur", "Noir"), ("Colour", "Black")], "absent": ["Couleur", "Colour"]},  # each name once
     ]
 
 

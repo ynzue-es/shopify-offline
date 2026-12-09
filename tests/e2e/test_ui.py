@@ -256,3 +256,15 @@ def test_strict_filters(site, page):
     page.click("#clear")
     expect(page.locator("#count")).to_have_text("5 orders")
     expect(page.locator("#strict")).to_have_count(0)  # only offered with a filter chosen
+
+
+def test_filter_none(site, page):
+    expect = playwright.expect
+    site.store.save([order([line("Poster", attrs=[("NFC", "Add chip")])], id=f"w{n}", name=f"#600{n}") for n in (1, 2)])
+    page.goto(site)
+    nfc = page.locator("#filters details", has_text="NFC")
+    nfc.locator("summary").click()
+    nfc.get_by_label("None").check()  # every order of the fixture, not the two with the chip
+    expect(page.locator("#count")).to_have_text("3 orders")
+    expect(page.locator("#filters details.on summary")).to_have_text("NFC: None")
+    expect(page.locator("#rows")).not_to_contain_text("#600")

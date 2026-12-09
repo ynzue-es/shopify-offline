@@ -12,7 +12,7 @@ const STRINGS = {
     sync: "Sync", settings: "Settings", select: "Select an order.", none: "No order matches.",
     orders: (n) => `${n} order${n === 1 ? "" : "s"}`, range: (a, b, n) => `${a}–${b} of ${n}`,
     prev: "Previous", next: "Next", clear: "Clear filters",
-    strict: "Only these", strictHelp: "Orders holding nothing else under the chosen filters: only 30x40 black, no 40x50 or white besides.",
+    absent: "None", strict: "Only these", strictHelp: "Orders holding nothing else under the chosen filters: only 30x40 black, no 40x50 or white besides.",
     aliasesTitle: "Group filters",
     aliasesHelp: "One group per line, \"Label: other name | other name\". For properties written in your customers' languages, e.g. \"Black: Noir | Schwarz\". Variant options are Option 1, Option 2…: \"Size: Option 1\" names them. A label starting with an emoji (\"🎁 Gift: …\") shows on the order's row.",
     items: (n) => `${n} item${n === 1 ? "" : "s"}`,
@@ -37,7 +37,7 @@ const STRINGS = {
     sync: "Synchroniser", settings: "Réglages", select: "Choisis une commande.", none: "Aucune commande ne correspond.",
     orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, range: (a, b, n) => `${a}–${b} sur ${n}`,
     prev: "Précédent", next: "Suivant", clear: "Effacer les filtres",
-    strict: "Uniquement ça", strictHelp: "Les commandes qui n'ont rien d'autre dans les filtres choisis : que du 30x40 noir, sans 40x50 ni blanc à côté.",
+    absent: "Sans", strict: "Uniquement ça", strictHelp: "Les commandes qui n'ont rien d'autre dans les filtres choisis : que du 30x40 noir, sans 40x50 ni blanc à côté.",
     aliasesTitle: "Regrouper les filtres",
     aliasesHelp: "Un groupe par ligne, « Libellé: autre nom | autre nom ». Pour les propriétés écrites dans la langue de tes clients, par ex. « Noir: Black | Schwarz ». Les options de variante s'appellent Option 1, Option 2… : « Taille: Option 1 » les nomme. Un libellé qui commence par un emoji (« 🎁 Cadeau: … ») s'affiche sur la ligne de la commande.",
     items: (n) => `${n} article${n > 1 ? "s" : ""}`,
@@ -172,11 +172,11 @@ async function loadFilters() {
   // A value no order has anymore (after a sync or a new grouping) is let go.
   chosen = chosen.filter(([n, v]) => list.some((f) => f.name === n && f.values.some((x) => x.value === v)));
   $("#filters").innerHTML = list.map((f, i) => {
-    const on = f.values.filter((x) => isChosen(f.name, x.value)).map((x) => x.value);
+    const on = f.values.filter((x) => isChosen(f.name, x.value)).map((x) => x.value || t("absent"));
     return `<details class="filter${on.length ? " on" : ""}" data-name="${esc(f.name)}"${openMenu === f.name ? " open" : ""}>
       <summary>${esc(f.name)}${on.length ? `: ${esc(on.join(", "))}` : ""}</summary>
       <div class="menu">${f.values.map((x) => `<label><input type="checkbox" data-i="${i}" value="${esc(x.value)}"
-        ${isChosen(f.name, x.value) ? "checked" : ""}> ${esc(x.value)} <span class="small">${x.count}</span></label>`).join("")}</div>
+        ${isChosen(f.name, x.value) ? "checked" : ""}> ${x.value ? esc(x.value) : `<i>${esc(t("absent"))}</i>`} <span class="small">${x.count}</span></label>`).join("")}</div>
     </details>`;
   }).join("") + (chosen.length ? `<label class="strict" title="${esc(t("strictHelp"))}"><input type="checkbox" id="strict"
       ${strict ? "checked" : ""}> ${esc(t("strict"))}</label>

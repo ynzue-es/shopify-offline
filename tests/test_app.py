@@ -436,6 +436,23 @@ def test_store_strict_filters(store):
     assert names(store.search("", strict=True)) == ["#1", "#2", "#3", "#4"]  # strict alone filters nothing
 
 
+def test_store_filter_none(store):
+    store.save(
+        [
+            order([line("Poster", attrs=[("NFC", "Yes")])], id="o1", name="#1"),
+            order([line("Poster", attrs=[("NFC", "Yes")])], id="o2", name="#2"),
+            order([line("Poster", attrs=[("Chip", "Yes")])], id="o3", name="#3"),
+            order([line("Poster")], id="o4", name="#4"),
+        ]
+    )
+    store.save_settings(list(app.core.FIELDS), "", "NFC: Chip")
+    names = lambda r: sorted(o["name"] for o in r[0])  # noqa: E731
+    assert store.filters() == [{"name": "NFC", "values": [{"value": "Yes", "count": 3}, {"value": "", "count": 1}]}]
+    assert names(store.search("", filters=[("NFC", "")])) == ["#4"]  # without, any language
+    assert names(store.search("", filters=[("NFC", ""), ("NFC", "Yes")])) == ["#1", "#2", "#3", "#4"]  # either
+    assert names(store.search("", filters=[("NFC", "")], strict=True)) == ["#4"]
+
+
 def test_store_fills_filters_of_an_older_copy(tmp_path):
     path = tmp_path / "old.db"
     s = app.Store(path)

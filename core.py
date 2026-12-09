@@ -156,6 +156,9 @@ def view(o):
 # orders. The real option names are not in the order; the user names them with
 # a grouping ("Size: Option 1"), and "Option" reads the same in French.
 OPTION = "Option "
+# The filter value meaning "the order has no value for this filter". Empty, so
+# it can never collide with a real value: facets() skips empty values.
+NONE = ""
 # A property longer than this, or holding a link, is free text (an engraving, a
 # message, a file), not something to filter on.
 FILTER_MAX_LENGTH = 60
@@ -204,16 +207,19 @@ def canonical(s, aliases):
     return aliases.get(norm(s).strip(), s)
 
 
-def filter_list(rows, aliases, minimum=2):
+def filter_list(rows, aliases, total, minimum=2):
     """Facet rows (order id, name, value) -> the filters the page offers.
 
     A property value seen in fewer than `minimum` orders is dropped: it is text
     typed once, not a choice. Variant options always stay, a size sold once
-    included. Options come first, then names alphabetically; values by popularity."""
-    orders, options = {}, set()
+    included. Options come first, then names alphabetically; values by popularity.
+    Each filter ends with NONE, the orders (out of `total`) that have no value
+    for it: "without NFC chip" when the shop only ever writes "with"."""
+    orders, options, named = {}, set(), {}
     for oid, name, value in rows:
         key = (canonical(name, aliases), canonical(value, aliases))
         orders.setdefault(key, set()).add(oid)
+        named.setdefault(key[0], set()).add(oid)
         if name.startswith(OPTION):
             options.add(key)
     out = {}
@@ -222,7 +228,11 @@ def filter_list(rows, aliases, minimum=2):
             out.setdefault(name, []).append({"value": value, "count": len(ids)})
     first = {name for name, _ in options}
     return [
-        {"name": n, "values": sorted(out[n], key=lambda v: (-v["count"], v["value"]))}
+        {
+            "name": n,
+            "values": sorted(out[n], key=lambda v: (-v["count"], v["value"]))
+            + ([{"value": NONE, "count": total - len(named[n])}] if total > len(named[n]) else []),
+        }
         for n in sorted(out, key=lambda n: (n not in first, norm(n)))
     ]
 
@@ -248,15 +258,21 @@ def parse_filters(raw):
 
 
 def filter_groups(chosen, stored, aliases):
-    """Chosen (name, value) labels -> one list of stored (name, value) pairs per
-    name. Values of one name are alternatives (30x40 OR 40x50); names add up
+    """Chosen (name, value) labels -> per name, the stored (name, value) pairs that
+    match and, when NONE is chosen, the stored names whose ABSENCE matches.
+    Values of one name are alternatives (30x40 OR 40x50 OR none); names add up
     (30x40 AND black)."""
     groups = {}
     for name, value in chosen:
-        groups.setdefault(name, [])
+        group = groups.setdefault(name, {"pairs": [], "absent": []})
         for n, v in stored:
-            if canonical(n, aliases) == name and canonical(v, aliases) == value:
-                groups[name].append((n, v))
+            if canonical(n, aliases) != name:
+                continue
+            if value == NONE:
+                if n not in group["absent"]:
+                    group["absent"].append(n)
+            elif canonical(v, aliases) == value:
+                group["pairs"].append((n, v))
     return list(groups.values())
 
 

@@ -117,7 +117,8 @@ class Store:
 
     def filters(self):
         """The filters the page offers, with the number of orders behind each value."""
-        return core.filter_list(self._read("select order_id, name, value from facets"), self.aliases())
+        rows = self._read("select order_id, name, value from facets")
+        return core.filter_list(rows, self.aliases(), self.count())
 
     def aliases(self):
         return core.read_aliases(self.get("aliases") or "")
@@ -160,10 +161,17 @@ class Store:
         if filters:
             stored = self._read("select distinct name, value from facets")
             for group in core.filter_groups(filters, stored, self.aliases()):
-                # An empty group (a value no order has anymore) matches nothing.
-                pairs = " or ".join(["(name=? and value=?)"] * len(group)) or "0"
-                clauses.append(f"id in (select order_id from facets where {pairs})")  # noqa: S608 - only "?" placeholders
-                args += [x for pair in group for x in pair]
+                either = []
+                if group["pairs"]:
+                    pairs = " or ".join(["(name=? and value=?)"] * len(group["pairs"]))
+                    either.append(f"id in (select order_id from facets where {pairs})")  # noqa: S608 - only "?"
+                    args += [x for pair in group["pairs"] for x in pair]
+                if group["absent"]:
+                    names = ",".join("?" * len(group["absent"]))
+                    either.append(f"id not in (select order_id from facets where name in ({names}))")  # noqa: S608
+                    args += group["absent"]
+                # Nothing left to match (a value no order has anymore): no order.
+                clauses.append("(" + (" or ".join(either) or "0") + ")")
             excluded = core.filter_excluded(filters, stored, self.aliases()) if strict else []
             if excluded:
                 # Strict: nothing else under the chosen filters ("only 30x40 black").
