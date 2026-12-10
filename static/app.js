@@ -11,7 +11,7 @@ const STRINGS = {
     search: "Search anything: order #, customer, product, SKU, city, property…  (-word excludes)",
     sync: "Sync", settings: "Settings", select: "Select an order.", none: "No order matches.",
     orders: (n) => `${n} order${n === 1 ? "" : "s"}`, range: (a, b, n) => `${a}–${b} of ${n}`,
-    done: "Done", printed: "Printed on", yes: "Yes",
+    done: "Done", printed: "Printed on", yes: "Yes", na: "N/A",
     prev: "Previous", next: "Next", clear: "Clear filters",
     absent: "None", strict: "Only these", strictHelp: "Orders holding nothing else under the chosen filters: only 30x40 black, no 40x50 or white besides.",
     aliasesTitle: "Group filters",
@@ -37,7 +37,7 @@ const STRINGS = {
     search: "Tout chercher : n° de commande, client, produit, SKU, ville, propriété…  (-mot pour exclure)",
     sync: "Synchroniser", settings: "Réglages", select: "Choisis une commande.", none: "Aucune commande ne correspond.",
     orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, range: (a, b, n) => `${a}–${b} sur ${n}`,
-    done: "Fait", printed: "Imprimée le", yes: "Oui",
+    done: "Fait", printed: "Imprimée le", yes: "Oui", na: "N/A",
     prev: "Précédent", next: "Suivant", clear: "Effacer les filtres",
     absent: "Sans", strict: "Uniquement ça", strictHelp: "Les commandes qui n'ont rien d'autre dans les filtres choisis : que du 30x40 noir, sans 40x50 ni blanc à côté.",
     aliasesTitle: "Regrouper les filtres",
@@ -104,11 +104,15 @@ function summary(o) {
     .filter((x, k, all) => all.indexOf(x) === k && !marked.includes(plain(x))).slice(0, 4).map((x) => badge(x, "b-blue")).join("");
 }
 
+// Not printed yet: "N/A" rather than an empty date picker; a click opens the picker.
+const dateInput = (v) => `<input type="date" class="printed" title="${esc(t("printed"))}" aria-label="${esc(t("printed"))}" value="${esc(v)}">`;
+const printedField = (v) => (v ? dateInput(v) : `<button type="button" class="na" title="${esc(t("printed"))}">${esc(t("na"))}</button>`);
+
 function renderList() {
   $("#rows").innerHTML = orders.map((o, i) => `
     <tr data-i="${i}" class="${selected === o.id ? "selected" : ""}${o.done ? " done" : ""}">
       <td class="mark"><input type="checkbox" class="done" title="${esc(t("done"))}" aria-label="${esc(t("done"))}"${o.done ? " checked" : ""}>
-        <input type="date" class="printed" title="${esc(t("printed"))}" aria-label="${esc(t("printed"))}" value="${esc(o.printed)}"></td>
+        ${printedField(o.printed)}</td>
       <td class="pic">${thumb((o.items.find((x) => x.image) || {}).image)}</td>
       <td><div class="num">${esc(o.name)}</div><div class="small">${fmtDate(o.date)}</div></td>
       <td><div>${esc(o.customer)}</div><div class="small">${esc(o.address.city || "")}</div></td>
@@ -337,7 +341,7 @@ $("#rows").addEventListener("change", async (e) => {
   const tr = e.target.closest("tr[data-i]");
   if (!tr || !e.target.matches(".done, .printed")) return;
   const o = orders[tr.dataset.i];
-  const body = { id: o.id, done: tr.querySelector(".done").checked, printed: tr.querySelector(".printed").value };
+  const body = { id: o.id, done: tr.querySelector(".done").checked, printed: tr.querySelector(".printed")?.value ?? "" };
   const res = await fetch("/api/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) return;
   Object.assign(o, await res.json());
@@ -345,6 +349,13 @@ $("#rows").addEventListener("change", async (e) => {
   loadFilters(); // the counts behind "Done" and "Printed" changed
 });
 $("#rows").addEventListener("click", (e) => {
+  if (e.target.matches(".na")) {
+    const cell = e.target.closest("td");
+    e.target.outerHTML = dateInput("");
+    const input = cell.querySelector(".printed");
+    input.focus();
+    try { input.showPicker(); } catch { /* not every browser opens it on demand */ }
+  }
   if (e.target.closest("td.mark")) return; // ticking is not opening
   const tr = e.target.closest("tr[data-i]");
   if (tr) renderDetail(orders[tr.dataset.i]);

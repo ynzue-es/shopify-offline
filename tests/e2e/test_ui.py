@@ -277,6 +277,8 @@ def test_mark_done_and_printed_day(site, page):
     row.locator(".done").check()
     expect(row).to_have_class("done")
     expect(page.locator("#detail .empty")).to_be_visible()  # ticking does not open the order
+    expect(row.locator(".na")).to_have_text("N/A")  # not printed yet
+    row.locator(".na").click()
     row.locator(".printed").fill("2026-12-10")
     expect(page.locator("#filters details", has_text="Printed on")).to_be_visible()
     printed = page.locator("#filters details", has_text="Printed on")
