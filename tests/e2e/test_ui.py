@@ -268,3 +268,27 @@ def test_filter_none(site, page):
     expect(page.locator("#count")).to_have_text("3 orders")
     expect(page.locator("#filters details.on summary")).to_have_text("NFC: None")
     expect(page.locator("#rows")).not_to_contain_text("#600")
+
+
+def test_mark_done_and_printed_day(site, page):
+    expect = playwright.expect
+    page.goto(site)
+    row = page.locator("#rows tr", has_text="#1600")
+    row.locator(".done").check()
+    expect(row).to_have_class("done")
+    expect(page.locator("#detail .empty")).to_be_visible()  # ticking does not open the order
+    row.locator(".printed").fill("2026-12-10")
+    expect(page.locator("#filters details", has_text="Printed on")).to_be_visible()
+    printed = page.locator("#filters details", has_text="Printed on")
+    printed.locator("summary").click()
+    printed.get_by_label("Dec 10, 2026").check()
+    expect(page.locator("#count")).to_have_text("1 order")
+    expect(page.locator("#rows tr")).to_have_count(1)
+    assert site.store.marks() == {"o3": (1, "2026-12-10")}
+    page.reload()  # kept by the app, not by the page
+    expect(page.locator("#rows tr", has_text="#1600").locator(".done")).to_be_checked()
+    expect(page.locator("#rows tr", has_text="#1600").locator(".printed")).to_have_value("2026-12-10")
+    done = page.locator("#filters details", has_text="Done")
+    done.locator("summary").click()
+    done.get_by_label("None").check()
+    expect(page.locator("#count")).to_have_text("2 orders")

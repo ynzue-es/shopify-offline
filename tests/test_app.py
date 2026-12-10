@@ -554,3 +554,36 @@ def test_server_accepts_its_own_origin(server):
     port = url.rsplit(":", 1)[1]
     assert get_with(url + "/api/status", {"Origin": f"http://127.0.0.1:{port}"})
     assert get_with(url.replace("127.0.0.1", "localhost") + "/api/status", {})
+
+
+def test_marks_are_local_filters_kept_across_syncs(store):
+    store.save([make(1001), make(1002)])
+    oid = "gid://shopify/Order/1001"
+    store.mark(oid, True, "2026-12-10")
+    found = {o["name"]: o for o in store.search("")[0]}
+    assert (found["#1001"]["done"], found["#1001"]["printed"]) == (1, "2026-12-10")
+    assert (found["#1002"]["done"], found["#1002"]["printed"]) == (0, "")
+    names = lambda f: [o["name"] for o in store.search("", filters=f)[0]]  # noqa: E731
+    assert names([("Printed", "2026-12-10")]) == ["#1001"]
+    assert names([("Done", "")]) == ["#1002"]
+    store.save([make(1001, updated="2026-12-02T10:00:00Z")])  # a sync re-reads the order: marks stay
+    assert names([("Done", "Yes")]) == ["#1001"]
+    store.mark(oid, False, "")
+    assert names([("Done", "Yes")]) == []
+    assert [f["name"] for f in store.filters()] == ["Option 1"]
+
+
+def test_server_mark(server, store):
+    url, _ = server
+    oid = "gid://shopify/Order/1001"
+    assert post(url + "/api/mark", {"id": oid, "done": True, "printed": "2026-12-10"}) == {
+        "id": oid,
+        "done": True,
+        "printed": "2026-12-10",
+    }
+    assert store.marks() == {oid: (1, "2026-12-10")}
+    for bad in (b"not json", [1], {"id": oid, "printed": "demain"}):
+        with pytest.raises(HTTPError) as e:
+            post(url + "/api/mark", bad)
+        e.value.close()
+        assert e.value.code == 400

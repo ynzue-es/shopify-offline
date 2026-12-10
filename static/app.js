@@ -11,6 +11,7 @@ const STRINGS = {
     search: "Search anything: order #, customer, product, SKU, city, property…  (-word excludes)",
     sync: "Sync", settings: "Settings", select: "Select an order.", none: "No order matches.",
     orders: (n) => `${n} order${n === 1 ? "" : "s"}`, range: (a, b, n) => `${a}–${b} of ${n}`,
+    done: "Done", printed: "Printed on", yes: "Yes",
     prev: "Previous", next: "Next", clear: "Clear filters",
     absent: "None", strict: "Only these", strictHelp: "Orders holding nothing else under the chosen filters: only 30x40 black, no 40x50 or white besides.",
     aliasesTitle: "Group filters",
@@ -36,6 +37,7 @@ const STRINGS = {
     search: "Tout chercher : n° de commande, client, produit, SKU, ville, propriété…  (-mot pour exclure)",
     sync: "Synchroniser", settings: "Réglages", select: "Choisis une commande.", none: "Aucune commande ne correspond.",
     orders: (n) => `${n} commande${n > 1 ? "s" : ""}`, range: (a, b, n) => `${a}–${b} sur ${n}`,
+    done: "Fait", printed: "Imprimée le", yes: "Oui",
     prev: "Précédent", next: "Suivant", clear: "Effacer les filtres",
     absent: "Sans", strict: "Uniquement ça", strictHelp: "Les commandes qui n'ont rien d'autre dans les filtres choisis : que du 30x40 noir, sans 40x50 ni blanc à côté.",
     aliasesTitle: "Regrouper les filtres",
@@ -104,7 +106,9 @@ function summary(o) {
 
 function renderList() {
   $("#rows").innerHTML = orders.map((o, i) => `
-    <tr data-i="${i}" class="${selected === o.id ? "selected" : ""}">
+    <tr data-i="${i}" class="${selected === o.id ? "selected" : ""}${o.done ? " done" : ""}">
+      <td class="mark"><input type="checkbox" class="done" title="${esc(t("done"))}" aria-label="${esc(t("done"))}"${o.done ? " checked" : ""}>
+        <input type="date" class="printed" title="${esc(t("printed"))}" aria-label="${esc(t("printed"))}" value="${esc(o.printed)}"></td>
       <td class="pic">${thumb((o.items.find((x) => x.image) || {}).image)}</td>
       <td><div class="num">${esc(o.name)}</div><div class="small">${fmtDate(o.date)}</div></td>
       <td><div>${esc(o.customer)}</div><div class="small">${esc(o.address.city || "")}</div></td>
@@ -166,17 +170,24 @@ function renderPager(r) {
 
 // ---------------------------------------------------------------- filters
 const isChosen = (n, v) => chosen.some(([a, b]) => a === n && b === v);
+// The app's own marks (core.MARKS) are named by the server in English: shown in the page's language.
+const filterName = (n) => ({ Done: t("done"), Printed: t("printed") })[n] ?? n;
+const filterValue = (n, v) => {
+  if (n === "Done" && v === "Yes") return t("yes");
+  if (n === "Printed" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return new Date(`${v}T12:00`).toLocaleDateString(lang, { dateStyle: "medium" });
+  return v;
+};
 
 async function loadFilters() {
   const list = await fetch("/api/filters").then((res) => res.json());
   // A value no order has anymore (after a sync or a new grouping) is let go.
   chosen = chosen.filter(([n, v]) => list.some((f) => f.name === n && f.values.some((x) => x.value === v)));
   $("#filters").innerHTML = list.map((f, i) => {
-    const on = f.values.filter((x) => isChosen(f.name, x.value)).map((x) => x.value || t("absent"));
+    const on = f.values.filter((x) => isChosen(f.name, x.value)).map((x) => filterValue(f.name, x.value) || t("absent"));
     return `<details class="filter${on.length ? " on" : ""}" data-name="${esc(f.name)}"${openMenu === f.name ? " open" : ""}>
-      <summary>${esc(f.name)}${on.length ? `: ${esc(on.join(", "))}` : ""}</summary>
+      <summary>${esc(filterName(f.name))}${on.length ? `: ${esc(on.join(", "))}` : ""}</summary>
       <div class="menu">${f.values.map((x) => `<label><input type="checkbox" data-i="${i}" value="${esc(x.value)}"
-        ${isChosen(f.name, x.value) ? "checked" : ""}> ${x.value ? esc(x.value) : `<i>${esc(t("absent"))}</i>`} <span class="small">${x.count}</span></label>`).join("")}</div>
+        ${isChosen(f.name, x.value) ? "checked" : ""}> ${x.value ? esc(filterValue(f.name, x.value)) : `<i>${esc(t("absent"))}</i>`} <span class="small">${x.count}</span></label>`).join("")}</div>
     </details>`;
   }).join("") + (chosen.length ? `<label class="strict" title="${esc(t("strictHelp"))}"><input type="checkbox" id="strict"
       ${strict ? "checked" : ""}> ${esc(t("strict"))}</label>
@@ -322,7 +333,19 @@ const turn = (delta) => {
 };
 $("#prev").addEventListener("click", () => turn(-1));
 $("#next").addEventListener("click", () => turn(1));
+$("#rows").addEventListener("change", async (e) => {
+  const tr = e.target.closest("tr[data-i]");
+  if (!tr || !e.target.matches(".done, .printed")) return;
+  const o = orders[tr.dataset.i];
+  const body = { id: o.id, done: tr.querySelector(".done").checked, printed: tr.querySelector(".printed").value };
+  const res = await fetch("/api/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) return;
+  Object.assign(o, await res.json());
+  tr.classList.toggle("done", o.done);
+  loadFilters(); // the counts behind "Done" and "Printed" changed
+});
 $("#rows").addEventListener("click", (e) => {
+  if (e.target.closest("td.mark")) return; // ticking is not opening
   const tr = e.target.closest("tr[data-i]");
   if (tr) renderDetail(orders[tr.dataset.i]);
 });

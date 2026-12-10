@@ -162,6 +162,12 @@ NONE = ""
 # A property longer than this, or holding a link, is free text (an engraving, a
 # message, a file), not something to filter on.
 FILTER_MAX_LENGTH = 60
+# Marks the user sets in this app, never sent to Shopify: the order is done, and
+# the day it was printed. They are filters like any other, kept even when a single
+# order carries them (one order printed on a given day is still a day to filter on).
+DONE, DONE_VALUE, PRINTED = "Done", "Yes", "Printed"
+MARKS = (DONE, PRINTED)
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def facets(o):
@@ -220,7 +226,7 @@ def filter_list(rows, aliases, total, minimum=2):
         key = (canonical(name, aliases), canonical(value, aliases))
         orders.setdefault(key, set()).add(oid)
         named.setdefault(key[0], set()).add(oid)
-        if name.startswith(OPTION):
+        if name.startswith(OPTION) or name in MARKS:
             options.add(key)
     out = {}
     for (name, value), ids in orders.items():
@@ -235,6 +241,22 @@ def filter_list(rows, aliases, total, minimum=2):
         }
         for n in sorted(out, key=lambda n: (n not in first, norm(n)))
     ]
+
+
+def mark_facets(done, printed):
+    """Filter pairs for the user's marks: "Done: Yes", "Printed: 2026-12-10"."""
+    return ([(DONE, DONE_VALUE)] if done else []) + ([(PRINTED, printed)] if printed else [])
+
+
+def clean_mark(body):
+    """POST /api/mark body -> (order id, done, printed day or "").
+
+    The day is the <input type="date"> value, YYYY-MM-DD; anything else is
+    refused rather than stored, it would become a filter value."""
+    printed = str(body.get("printed") or "")
+    if not body.get("id") or (printed and not DAY.fullmatch(printed)):
+        raise ValueError("bad mark")
+    return str(body["id"]), bool(body.get("done")), printed
 
 
 def highlights(o, aliases):

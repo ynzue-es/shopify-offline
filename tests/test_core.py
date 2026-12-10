@@ -532,3 +532,29 @@ def test_filter_excluded():
     chosen = [("Option 1", "30x40"), ("Couleur", "Noir")]
     assert core.filter_excluded(chosen, stored, aliases) == [("Option 1", "40x50"), ("Colour", "White")]
     assert core.filter_excluded([], stored, aliases) == []
+
+
+def test_mark_facets():
+    assert core.mark_facets(0, "") == []
+    assert core.mark_facets(1, "") == [("Done", "Yes")]
+    assert core.mark_facets(0, "2026-12-10") == [("Printed", "2026-12-10")]
+    assert core.mark_facets(True, "2026-12-10") == [("Done", "Yes"), ("Printed", "2026-12-10")]
+
+
+def test_clean_mark():
+    assert core.clean_mark({"id": "o1", "done": True, "printed": "2026-12-10"}) == ("o1", True, "2026-12-10")
+    assert core.clean_mark({"id": 7}) == ("7", False, "")
+    assert core.clean_mark({"id": "o1", "done": 0, "printed": None}) == ("o1", False, "")
+    for bad in ({}, {"id": ""}, {"id": "o1", "printed": "10/12/2026"}, {"id": "o1", "printed": "2026-12-10x"}):
+        with pytest.raises(ValueError, match=r"^bad mark$"):
+            core.clean_mark(bad)
+
+
+def test_filter_list_keeps_marks_seen_once():
+    # A day with a single printed order is still a day to filter on; a typed
+    # property seen once is not.
+    rows = [("o1", "Printed", "2026-12-10"), ("o1", "Done", "Yes"), ("o1", "Engraving", "Hi")]
+    assert core.filter_list(rows, {}, 1) == [
+        {"name": "Done", "values": [{"value": "Yes", "count": 1}]},
+        {"name": "Printed", "values": [{"value": "2026-12-10", "count": 1}]},
+    ]

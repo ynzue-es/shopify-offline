@@ -72,6 +72,9 @@ class Store:
         # is an indexed lookup and not a scan of every order's JSON.
         self._write("create table if not exists facets (order_id text, name text, value text)")
         self._write("create index if not exists facets_pair on facets (name, value)")
+        # The user's own marks on an order (core.mark_facets): kept here only,
+        # never sent to Shopify, and untouched by a sync.
+        self._write("create table if not exists marks (order_id text primary key, done integer, printed text)")
         if self.get("facets") != FACETS:
             # A copy made before filters existed, or with older rules: refile every
             # order from what is stored, no need to download anything.
@@ -108,12 +111,26 @@ class Store:
         self.index_facets(orders)
 
     def index_facets(self, orders):
+        marks = self.marks()
         with self.lock:
             self.db.executemany("delete from facets where order_id=?", [(o["id"],) for o in orders])
             self.db.executemany(
-                "insert into facets values (?,?,?)", [(o["id"], n, v) for o in orders for n, v in core.facets(o)]
+                "insert into facets values (?,?,?)",
+                [
+                    (o["id"], n, v)
+                    for o in orders
+                    for n, v in core.facets(o) + core.mark_facets(*marks.get(o["id"], (0, "")))
+                ],
             )
             self.db.commit()
+
+    def marks(self):
+        return {oid: (done, printed) for oid, done, printed in self._read("select * from marks")}
+
+    def mark(self, order_id, done, printed):
+        """Ticks the order done and/or sets its print day, then refiles its filters."""
+        self._write("insert or replace into marks values (?,?,?)", [(order_id, int(done), printed)])
+        self.index_facets([json.loads(raw) for (raw,) in self._read("select raw from orders where id=?", (order_id,))])
 
     def filters(self):
         """The filters the page offers, with the number of orders behind each value."""
@@ -184,9 +201,14 @@ class Store:
             [*args, core.exact_number(keep), limit, offset],
         )
         total = self._read(f"select count(*) from orders{where}", args)[0][0]  # noqa: S608
-        aliases = self.aliases()
+        aliases, marks = self.aliases(), self.marks()
         orders = [json.loads(r[0]) for r in rows]
-        return [core.view(o) | {"highlights": core.highlights(o, aliases)} for o in orders], total
+        return [
+            core.view(o)
+            | {"highlights": core.highlights(o, aliases)}
+            | dict(zip(("done", "printed"), marks.get(o["id"], (0, "")), strict=True))
+            for o in orders
+        ], total
 
 
 # --------------------------------------------------------------------------
@@ -396,6 +418,14 @@ def handler(store, sync):
                 # New fields: the sync re-reads every order with the new query.
                 threading.Thread(target=sync.run, daemon=True).start()
                 return self.send(store.settings())
+            if self.path == "/api/mark":
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                    order_id, done, printed = core.clean_mark(body)
+                except (ValueError, AttributeError):
+                    return self.send({"error": "bad request"}, code=400)
+                store.mark(order_id, done, printed)
+                return self.send({"id": order_id, "done": done, "printed": printed})
             if self.path == "/api/sync":
                 threading.Thread(target=sync.run, daemon=True).start()
                 return self.send({"ok": True})
